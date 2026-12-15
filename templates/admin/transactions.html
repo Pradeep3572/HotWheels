@@ -1,0 +1,157 @@
+{% extends "base.html" %}
+{% block title %}Transactions &amp; Orders — HotWheels Admin{% endblock %}
+
+{% block content %}
+{% include "admin/_admin_nav.html" %}
+
+<section class="card">
+  <div class="section-head-row">
+    <div>
+      <h2>Buyer Transactions &amp; Orders ({{ orders|length }})</h2>
+      <p class="muted small">
+        Use the status dropdown to set <strong>Pending Verification</strong>, <strong>Hold</strong>, <strong>Approved</strong> (auto-shipped via <strong>Delhivery app</strong> &amp; locked), <strong>Rejected</strong> (buyer notified &amp; can resubmit), or <strong>Cancelled</strong> (locked).
+      </p>
+    </div>
+    <div class="category-chips">
+      <a href="{{ url_for('admin_transactions', status='All') }}" class="chip {% if status_filter == 'All' %}active{% endif %}">All</a>
+      {% for st in order_statuses %}
+        <a href="{{ url_for('admin_transactions', status=st) }}" class="chip {% if status_filter == st %}active{% endif %}">{{ st }}</a>
+      {% endfor %}
+    </div>
+  </div>
+
+  {% if orders %}
+    <div class="table-wrap mt-12">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Order</th>
+            <th>Buyer (Gmail)</th>
+            <th>Cars Purchased</th>
+            <th>Paid Now</th>
+            <th>UPI &amp; UTR Details</th>
+            <th>SS Proof</th>
+            <th>Status &amp; Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for order in orders %}
+            <tr>
+              <td>
+                <strong>{{ order.order_code }}</strong>
+                <div class="muted small">{{ order.order_type|upper }}</div>
+                <div class="muted small">{{ order.created_at }}</div>
+                <span class="status-badge status-{{ order.status|lower|replace(' ', '-') }}">
+                  {{ 'Approved & Shipped' if order.status == 'Approved' else order.status }}
+                </span>
+              </td>
+              <td>
+                <strong>{{ order.buyer_name }}</strong>
+                <div class="muted small">{{ order.buyer_email }}</div>
+                <div class="muted small">{{ order.shipping_phone }}</div>
+                <div class="muted small">{{ order.shipping_address }}</div>
+              </td>
+              <td>
+                <ul class="compact-list">
+                  {% for item in order.line_items %}
+                    <li>
+                      {{ item.car_name }} ({{ item.category }} &middot; {{ item.condition }}) &times; {{ item.quantity }}
+                      {% if item.is_prebook %}
+                        <span class="text-warn small">[Pre-Book: Bal &#8377;{{ "%.2f"|format(item.balance_due) }}]</span>
+                      {% endif %}
+                    </li>
+                  {% endfor %}
+                </ul>
+              </td>
+              <td>
+                <strong>&#8377;{{ "%.2f"|format(order.total_paid_so_far) }}</strong>
+                {% if order.total_balance_due > 0 %}
+                  <div class="muted small">Adv: &#8377;{{ "%.2f"|format(order.advance_paid) }} / Total: &#8377;{{ "%.2f"|format(order.full_order_total) }}</div>
+                  <div class="text-warn small">Bal Due: &#8377;{{ "%.2f"|format(order.balance_remaining) }}</div>
+                {% endif %}
+              </td>
+              <td>
+                <div>UTR: <code>{{ order.transaction_ref }}</code></div>
+                <div class="muted small">To: {{ order.upi_id_used }} ({{ order.payment_app }})</div>
+                {% if order.balance_transaction_ref %}
+                  <div class="small mt-4">
+                    Bal UTR: <code>{{ order.balance_transaction_ref }}</code> ({{ order.balance_status }})
+                    {% if order.balance_receipt_filename %}
+                      &middot; <a href="{{ url_for('serve_receipt', filename=order.balance_receipt_filename) }}" target="_blank" class="link-accent">Bal SS</a>
+                    {% endif %}
+                  </div>
+                {% endif %}
+                {% if order.tracking_number %}
+                  <div class="small mt-4">Track ({{ order.courier_name }}): <code>{{ order.tracking_number }}</code></div>
+                {% endif %}
+                {% if order.rejection_reason %}
+                  <div class="text-danger small mt-4">Note / Reason: {{ order.rejection_reason }}</div>
+                {% endif %}
+              </td>
+              <td>
+                {% if order.receipt_filename %}
+                  <a href="{{ url_for('serve_receipt', filename=order.receipt_filename) }}" target="_blank" class="link-accent">View SS</a>
+                {% else %}
+                  <span class="muted small">None</span>
+                {% endif %}
+              </td>
+              <td>
+                {% if order.status == 'Approved' %}
+                  <div class="locked-badge">
+                    <strong>Approved &amp; Shipped</strong>
+                    <div class="muted small">{{ order.courier_name or 'Delhivery app' }}{% if order.tracking_number %} &middot; <code>{{ order.tracking_number }}</code>{% endif %}</div>
+                    <div class="muted small">Locked (Email dispatched)</div>
+                  </div>
+                {% elif order.status == 'Cancelled' %}
+                  <div class="locked-badge">
+                    <strong>Cancelled &amp; Locked</strong>
+                    <div class="muted small">No changes allowed</div>
+                  </div>
+                {% else %}
+                  <form method="post" action="{{ url_for('admin_update_order_status', order_id=order.id) }}" class="status-action-form">
+                    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="courier_name" value="Delhivery app">
+                    <select name="status" class="input select-xs order-status-select">
+                      {% for st in order_statuses %}
+                        <option value="{{ st }}" {% if order.status == st %}selected{% endif %}>{{ st }}</option>
+                      {% endfor %}
+                    </select>
+                    <input
+                      type="text"
+                      name="tracking_number"
+                      value="{{ order.tracking_number }}"
+                      placeholder="Delhivery Tracking #"
+                      class="input input-xs-wide tracking-input {% if order.status != 'Approved' %}hidden{% endif %}"
+                    >
+                    <input
+                      type="text"
+                      name="rejection_reason"
+                      value="{{ order.rejection_reason }}"
+                      placeholder="Reason (e.g., Improper screenshot)"
+                      class="input input-xs-wide reason-input {% if order.status not in ('Rejected', 'Cancelled', 'Hold') %}hidden{% endif %}"
+                    >
+                    <button type="submit" class="btn btn-primary btn-xs">Save Status</button>
+                  </form>
+                {% endif %}
+
+                {% if order.balance_status == 'Pending Verification' %}
+                  <form method="post" action="{{ url_for('admin_update_balance_status', order_id=order.id) }}" class="car-card-actions mt-8">
+                    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" name="balance_decision" value="approve" class="btn btn-primary btn-xs">Verify Balance</button>
+                    <button type="submit" name="balance_decision" value="reject" class="btn btn-danger-ghost btn-xs">Reject Bal</button>
+                  </form>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="empty-state mt-12">
+      <h3>No transactions found</h3>
+      <p class="muted">No orders match this status filter yet.</p>
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

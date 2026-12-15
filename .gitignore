@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+*.db
+*.db-wal
+*.db-shm
+.env
+static/uploads/receipts/*
+static/uploads/products/*
+!static/uploads/receipts/.gitkeep
+!static/uploads/products/.gitkeep

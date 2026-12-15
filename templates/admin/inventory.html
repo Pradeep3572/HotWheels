@@ -1,0 +1,137 @@
+{% extends "base.html" %}
+{% block title %}Inventory Management — HotWheels Admin{% endblock %}
+
+{% block content %}
+{% include "admin/_admin_nav.html" %}
+
+<section class="filter-panel">
+  <form method="get" action="{{ url_for('admin_inventory') }}" class="filter-form">
+    <div class="search-row">
+      <input
+        type="search"
+        name="q"
+        value="{{ filters.q }}"
+        placeholder="Search inventory by car name, series, color..."
+        class="input search-input"
+      >
+      <select name="availability" class="input select-sm" aria-label="Filter by stock level">
+        <option value="all" {% if filters.availability == 'all' %}selected{% endif %}>All Stock Levels</option>
+        <option value="low" {% if filters.availability == 'low' %}selected{% endif %}>Low Stock (1–3)</option>
+        <option value="limited" {% if filters.availability == 'limited' %}selected{% endif %}>Limited Stock (4–9)</option>
+        <option value="high" {% if filters.availability == 'high' %}selected{% endif %}>High Stock (10+)</option>
+        <option value="out" {% if filters.availability == 'out' %}selected{% endif %}>Out of Stock (0)</option>
+      </select>
+      <select name="category" class="input select-sm" aria-label="Filter by category">
+        <option value="All" {% if filters.category == 'All' %}selected{% endif %}>All Categories</option>
+        {% for cat in categories %}
+          <option value="{{ cat }}" {% if filters.category == cat %}selected{% endif %}>{{ cat }}</option>
+        {% endfor %}
+      </select>
+      <select name="type" class="input select-sm" aria-label="Filter by type">
+        <option value="all" {% if filters.type == 'all' %}selected{% endif %}>All Types</option>
+        <option value="standard" {% if filters.type == 'standard' %}selected{% endif %}>Ready Stock</option>
+        <option value="prebook" {% if filters.type == 'prebook' %}selected{% endif %}>Pre-Booking</option>
+      </select>
+      <button type="submit" class="btn btn-primary">Filter</button>
+      {% if has_active_filter %}
+        <a href="{{ url_for('admin_inventory') }}" class="btn btn-ghost">Reset</a>
+      {% endif %}
+    </div>
+
+    <div class="category-chips">
+      <a href="{{ url_for('admin_inventory', availability='all', q=filters.q, category=filters.category, type=filters.type) }}" class="chip {% if filters.availability == 'all' %}active{% endif %}">All ({{ stats.total_products }})</a>
+      <a href="{{ url_for('admin_inventory', availability='low', q=filters.q, category=filters.category, type=filters.type) }}" class="chip {% if filters.availability == 'low' %}active{% endif %}">Low Stock</a>
+      <a href="{{ url_for('admin_inventory', availability='limited', q=filters.q, category=filters.category, type=filters.type) }}" class="chip {% if filters.availability == 'limited' %}active{% endif %}">Limited Stock</a>
+      <a href="{{ url_for('admin_inventory', availability='high', q=filters.q, category=filters.category, type=filters.type) }}" class="chip {% if filters.availability == 'high' %}active{% endif %}">High Stock</a>
+      <a href="{{ url_for('admin_inventory', availability='out', q=filters.q, category=filters.category, type=filters.type) }}" class="chip {% if filters.availability == 'out' %}active{% endif %}">Out of Stock</a>
+    </div>
+  </form>
+</section>
+
+<div class="results-bar inventory-bar">
+  <span>Showing <strong>{{ products|length }}</strong> matching car{{ '' if products|length == 1 else 's' }} &middot; Click any stock tier below to expand or collapse</span>
+  <a href="{{ url_for('admin_dashboard') }}" class="btn btn-primary btn-sm">+ Add New Car</a>
+</div>
+
+{% if products %}
+  <div class="inv-accordion">
+    {% for key in ('low', 'out', 'limited', 'high') %}
+      {% set grp = groups[key] %}
+      {% if grp['items'] %}
+        <details class="card inv-group" {% if grp['open'] %}open{% endif %}>
+          <summary class="inv-summary">
+            <div class="inv-summary-left">
+              <span class="avail-badge avail-{{ grp.tier }}">{{ grp.title }}</span>
+              <span class="muted small">{{ grp['items']|length }} car{{ '' if grp['items']|length == 1 else 's' }}</span>
+            </div>
+            <span class="muted small">Click to expand / collapse</span>
+          </summary>
+
+          <div class="table-wrap mt-12">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Car</th>
+                  <th>Category / Condition</th>
+                  <th>Stock</th>
+                  <th>Price</th>
+                  <th>Media</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for car in grp['items'] %}
+                  <tr>
+                    <td>
+                      <div class="cart-item-info">
+                        <img src="{{ car.image_url or url_for('car_art_svg', product_id=car.id) }}" alt="{{ car.car_name }}" class="mini-thumb">
+                        <div>
+                          <a href="{{ url_for('product_detail', product_id=car.id) }}" target="_blank" rel="noopener">
+                            <strong>{{ car.car_name }}</strong>
+                          </a>
+                          <div class="muted small">{{ car.series }} &middot; {{ car.year }} &middot; {{ car.color }}</div>
+                        </div>
+                      </div>
+                    </td>
+                    <td>
+                      <span>{{ car.category }}</span>
+                      <div><span class="cond-pill">{{ car.condition }}</span></div>
+                      {% if car.is_prebook %}
+                        <div class="text-warn small">Pre-Book (Adv &#8377;{{ "%.0f"|format(car.prebook_advance_amount) }})</div>
+                      {% endif %}
+                    </td>
+                    <td>
+                      <span class="avail-badge avail-{{ car.availability.tier }}">
+                        {{ car.availability.label }} ({{ car.quantity }})
+                      </span>
+                    </td>
+                    <td><strong>&#8377;{{ "%.2f"|format(car.price) }}</strong></td>
+                    <td class="muted small">{{ car.photo_count }}/8 photos &middot; {{ car.video_count }}/2 videos</td>
+                    <td>
+                      <div class="car-card-actions">
+                        <a href="{{ url_for('admin_edit_product', product_id=car.id) }}" class="btn btn-outline btn-xs">
+                          Update / Media
+                        </a>
+                        <form method="post" action="{{ url_for('admin_delete_product', product_id=car.id) }}">
+                          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                          <button type="submit" class="btn btn-danger-ghost btn-xs">Remove</button>
+                        </form>
+                      </div>
+                    </td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      {% endif %}
+    {% endfor %}
+  </div>
+{% else %}
+  <div class="empty-state">
+    <h3>No inventory items match your filter</h3>
+    <p class="muted">Reset filters or add a new Hot Wheels car.</p>
+    <a href="{{ url_for('admin_inventory') }}" class="btn btn-outline">Reset Filters</a>
+  </div>
+{% endif %}
+{% endblock %}

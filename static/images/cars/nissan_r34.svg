@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 220" width="400" height="220">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="55%" stop-color="#1e293b"/>
+      <stop offset="100%" stop-color="#090d16"/>
+    </linearGradient>
+    <linearGradient id="carPaint" x1="0" y1="0" x2="1" y2="0.8">
+      <stop offset="0%" stop-color="#2563eb"/>
+      <stop offset="100%" stop-color="#1d4ed8"/>
+    </linearGradient>
+    <linearGradient id="flame" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ff6b00"/>
+      <stop offset="100%" stop-color="#facc15"/>
+    </linearGradient>
+  </defs>
+  <rect width="400" height="220" rx="14" fill="url(#bg)"/>
+  <path d="M0,185 Q130,145 270,175 T400,158 L400,220 L0,220 Z" fill="#ff5500" opacity="0.14"/>
+  <path d="M18,34 L120,34 L106,52 L18,52 Z" fill="url(#flame)" opacity="0.92"/>
+  <text x="26" y="47" font-family="Arial, sans-serif" font-size="11" font-weight="800" fill="#0f172a">JDM</text>
+  <rect x="292" y="26" width="90" height="22" rx="11" fill="#1e293b" stroke="#475569" stroke-width="1"/>
+  <text x="337" y="41" text-anchor="middle" font-family="Arial, sans-serif" font-size="10" font-weight="700" fill="#f8fafc">SEALED</text>
+  <ellipse cx="200" cy="158" rx="142" ry="12" fill="#020617" opacity="0.75"/>
+  <path d="M58,148 L68,122 L132,112 L174,86 L252,86 L292,114 L342,124 L344,148 Z" fill="url(#carPaint)" stroke="#f8fafc" stroke-opacity="0.35" stroke-width="1.5"/>
+  <path d="M142,112 L176,92 L242,92 L272,112 Z" fill="#0f172a" opacity="0.85"/>
+  <line x1="210" y1="92" x2="212" y2="112" stroke="#64748b" stroke-width="2"/>
+  <path d="M90,132 L310,132" stroke="#ffffff" stroke-opacity="0.25" stroke-width="2"/>
+  <circle cx="114" cy="148" r="21" fill="#090d16" stroke="#94a3b8" stroke-width="3"/>
+  <circle cx="114" cy="148" r="10" fill="#cbd5e1"/>
+  <circle cx="114" cy="148" r="4" fill="#0f172a"/>
+  <circle cx="286" cy="148" r="21" fill="#090d16" stroke="#94a3b8" stroke-width="3"/>
+  <circle cx="286" cy="148" r="10" fill="#cbd5e1"/>
+  <circle cx="286" cy="148" r="4" fill="#0f172a"/>
+  <text x="24" y="198" font-family="Arial, sans-serif" font-size="14" font-weight="700" fill="#f8fafc">Nissan Skyline GT-R R34</text>
+  <text x="376" y="198" text-anchor="end" font-family="Arial, sans-serif" font-size="11" font-weight="700" fill="#f97316">1:64 DIECAST</text>
+</svg>

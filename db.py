@@ -1,0 +1,516 @@
+import os
+import sqlite3
+from datetime import datetime, timezone
+from werkzeug.security import generate_password_hash
+
+from validators import canonical_gmail
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DATA_DIR = os.environ.get("HOTWHEELS_DATA_DIR", "").strip() or BASE_DIR
+DEFAULT_DB_PATH = os.environ.get("HOTWHEELS_DATABASE", "").strip() or os.path.join(DATA_DIR, "hotwheels.db")
+
+DEFAULT_CATEGORIES = [
+    "BMW",
+    "Porsche",
+    "JDM",
+    "Muscle",
+    "Exotics",
+    "Euro",
+    "Track",
+    "Trucks & SUVs",
+]
+
+CAR_CONDITIONS = ("Sealed", "Open Piece")
+
+ORDER_STATUSES = (
+    "Pending Verification",
+    "Hold",
+    "Approved",
+    "Rejected",
+    "Cancelled",
+)
+
+MAX_PRODUCT_IMAGES = 8
+MAX_PRODUCT_VIDEOS = 2
+
+
+def utc_now_iso() -> str:
+    """Return current UTC timestamp formatted for display/storage."""
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def get_availability(quantity: int) -> dict:
+    """Map product stock count to availability label and badge tier."""
+    qty = max(0, int(quantity or 0))
+    if qty == 0:
+        return {"label": "Out of Stock", "tier": "out", "in_stock": False}
+    if qty <= 3:
+        return {"label": "Low", "tier": "low", "in_stock": True}
+    if qty <= 9:
+        return {"label": "Limited", "tier": "limited", "in_stock": True}
+    return {"label": "High", "tier": "high", "in_stock": True}
+
+
+def get_connection(db_path: str = DEFAULT_DB_PATH) -> sqlite3.Connection:
+    """Open a SQLite connection with row factory and foreign keys enabled."""
+    conn = sqlite3.connect(db_path, timeout=15.0, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON;")
+    conn.execute("PRAGMA journal_mode = WAL;")
+    return conn
+
+
+def _ensure_column(conn: sqlite3.Connection, table: str, column: str, col_def: str) -> None:
+    cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if column not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_def}")
+
+
+def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
+    """Initialize database schema, run safe migrations, and seed defaults."""
+    conn = get_connection(db_path)
+    try:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS admins (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                admin_id TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                display_name TEXT NOT NULL DEFAULT 'Vault Admin',
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                email TEXT NOT NULL UNIQUE,
+                canonical_email TEXT NOT NULL DEFAULT '',
+                password_hash TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS products (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                car_name TEXT NOT NULL,
+                category TEXT NOT NULL,
+                condition TEXT NOT NULL CHECK (condition IN ('Sealed', 'Open Piece')),
+                price REAL NOT NULL CHECK (price >= 0),
+                quantity INTEGER NOT NULL CHECK (quantity >= 0),
+                series TEXT NOT NULL DEFAULT 'Mainline',
+                year INTEGER NOT NULL DEFAULT 2025,
+                color TEXT NOT NULL DEFAULT 'Flame Red',
+                image_url TEXT NOT NULL DEFAULT '',
+                description TEXT NOT NULL DEFAULT '',
+                is_prebook INTEGER NOT NULL DEFAULT 0,
+                prebook_total_slots INTEGER NOT NULL DEFAULT 0,
+                prebook_advance_amount REAL NOT NULL DEFAULT 0,
+                prebook_in_stock INTEGER NOT NULL DEFAULT 0,
+                is_active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS product_media (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                product_id INTEGER NOT NULL,
+                media_type TEXT NOT NULL CHECK (media_type IN ('image', 'video')),
+                media_url TEXT NOT NULL,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (product_id) REFERENCES products (id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS orders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                order_code TEXT NOT NULL UNIQUE,
+                user_id INTEGER NOT NULL,
+                idempotency_key TEXT NOT NULL UNIQUE,
+                order_type TEXT NOT NULL DEFAULT 'standard',
+                total_amount REAL NOT NULL CHECK (total_amount >= 0),
+                shipping_name TEXT NOT NULL,
+                shipping_phone TEXT NOT NULL,
+                shipping_address TEXT NOT NULL,
+                upi_id_used TEXT NOT NULL,
+                transaction_ref TEXT NOT NULL,
+                payment_app TEXT NOT NULL DEFAULT 'UPI App',
+                payment_notes TEXT NOT NULL DEFAULT '',
+                receipt_filename TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'Pending Verification',
+                tracking_number TEXT NOT NULL DEFAULT '',
+                courier_name TEXT NOT NULL DEFAULT 'Delhivery app',
+                rejection_reason TEXT NOT NULL DEFAULT '',
+                decision_at TEXT NOT NULL DEFAULT '',
+                balance_paid REAL NOT NULL DEFAULT 0,
+                balance_transaction_ref TEXT NOT NULL DEFAULT '',
+                balance_payment_app TEXT NOT NULL DEFAULT '',
+                balance_receipt_filename TEXT NOT NULL DEFAULT '',
+                balance_status TEXT NOT NULL DEFAULT '',
+                balance_paid_at TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users (id)
+            );
+
+            CREATE TABLE IF NOT EXISTS order_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                order_id INTEGER NOT NULL,
+                product_id INTEGER NOT NULL,
+                car_name TEXT NOT NULL,
+                category TEXT NOT NULL,
+                condition TEXT NOT NULL,
+                unit_price REAL NOT NULL,
+                quantity INTEGER NOT NULL CHECK (quantity > 0),
+                line_total REAL NOT NULL,
+                is_prebook INTEGER NOT NULL DEFAULT 0,
+                full_unit_price REAL NOT NULL DEFAULT 0,
+                full_line_total REAL NOT NULL DEFAULT 0,
+                balance_due REAL NOT NULL DEFAULT 0,
+                balance_reminder_sent_at TEXT NOT NULL DEFAULT '',
+                FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE CASCADE,
+                FOREIGN KEY (product_id) REFERENCES products (id)
+            );
+
+            CREATE TABLE IF NOT EXISTS email_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                recipient TEXT NOT NULL,
+                subject TEXT NOT NULL,
+                body TEXT NOT NULL,
+                attachment_name TEXT NOT NULL DEFAULT '',
+                delivery_status TEXT NOT NULL,
+                error_message TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_products_category ON products(category);
+            CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id);
+            CREATE INDEX IF NOT EXISTS idx_orders_idem ON orders(idempotency_key);
+            CREATE INDEX IF NOT EXISTS idx_media_product ON product_media(product_id);
+            """
+        )
+
+        # Safe additive migrations for existing DB files
+        _ensure_column(conn, "users", "canonical_email", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "products", "is_prebook", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "products", "prebook_total_slots", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "products", "prebook_advance_amount", "REAL NOT NULL DEFAULT 0")
+        _ensure_column(conn, "products", "prebook_in_stock", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "orders", "order_type", "TEXT NOT NULL DEFAULT 'standard'")
+        _ensure_column(conn, "orders", "tracking_number", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "orders", "courier_name", "TEXT NOT NULL DEFAULT 'Delhivery app'")
+        _ensure_column(conn, "orders", "rejection_reason", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "orders", "decision_at", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "orders", "balance_paid", "REAL NOT NULL DEFAULT 0")
+        _ensure_column(conn, "orders", "balance_transaction_ref", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "orders", "balance_payment_app", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "orders", "balance_receipt_filename", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "orders", "balance_status", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "orders", "balance_paid_at", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "order_items", "is_prebook", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "order_items", "full_unit_price", "REAL NOT NULL DEFAULT 0")
+        _ensure_column(conn, "order_items", "full_line_total", "REAL NOT NULL DEFAULT 0")
+        _ensure_column(conn, "order_items", "balance_due", "REAL NOT NULL DEFAULT 0")
+        _ensure_column(conn, "order_items", "balance_reminder_sent_at", "TEXT NOT NULL DEFAULT ''")
+
+        # Backfill canonical_email on existing users
+        for u in conn.execute("SELECT id, email, canonical_email FROM users").fetchall():
+            if not u["canonical_email"]:
+                conn.execute(
+                    "UPDATE users SET canonical_email = ? WHERE id = ?",
+                    (canonical_gmail(u["email"]), u["id"]),
+                )
+
+        # Normalize any legacy Shipped orders into Approved (Approved == Shipped)
+        conn.execute("UPDATE orders SET status = 'Approved' WHERE status = 'Shipped'")
+
+        now = utc_now_iso()
+
+        # Seed default admin if none exists
+        existing_admin = conn.execute("SELECT id FROM admins LIMIT 1").fetchone()
+        if not existing_admin:
+            admin_id = os.environ.get("HOTWHEELS_ADMIN_ID", "admin").strip()
+            admin_pass = os.environ.get("HOTWHEELS_ADMIN_PASS", "admin123")
+            conn.execute(
+                "INSERT INTO admins (admin_id, password_hash, display_name, created_at) VALUES (?, ?, ?, ?)",
+                (admin_id, generate_password_hash(admin_pass), "Hot Wheels Vault Admin", now),
+            )
+
+        # Seed default store settings (UPI + Gmail SMTP pre-configured for pradeeprdhoni@gmail.com)
+        admin_gmail = os.environ.get("ADMIN_NOTIFY_EMAIL", "pradeeprdhoni@gmail.com").strip()
+        default_settings = {
+            "upi_id": os.environ.get("HOTWHEELS_UPI_ID", "hotwheelsvault@okaxis"),
+            "payee_name": os.environ.get("HOTWHEELS_PAYEE_NAME", "HotWheels Diecast Vault"),
+            "store_note": "Pay exact order total via any UPI app and upload your UTR & payment screenshot below.",
+            "admin_notify_email": admin_gmail,
+            "smtp_host": os.environ.get("SMTP_HOST", "smtp.gmail.com"),
+            "smtp_port": os.environ.get("SMTP_PORT", "587"),
+            "smtp_user": os.environ.get("SMTP_USER", admin_gmail),
+            "smtp_pass": os.environ.get("HOTWHEELS_GMAIL_APP_PASSWORD", os.environ.get("SMTP_PASS", "")),
+            "smtp_from": os.environ.get("SMTP_FROM", admin_gmail),
+        }
+        for key, value in default_settings.items():
+            conn.execute(
+                "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
+                (key, value),
+            )
+
+        # Ensure Gmail sender/alert address is set to pradeeprdhoni@gmail.com & smtp.gmail.com
+        conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('admin_notify_email', ?)",
+            (admin_gmail,),
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('smtp_host', 'smtp.gmail.com')",
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('smtp_user', ?)",
+            (admin_gmail,),
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('smtp_from', ?)",
+            (admin_gmail,),
+        )
+
+        # Seed initial Hot Wheels inventory if empty
+        product_count = conn.execute("SELECT COUNT(*) AS c FROM products").fetchone()["c"]
+        if product_count == 0:
+            seed_cars = [
+                (
+                    "BMW M3 E46 GTR",
+                    "BMW",
+                    "Sealed",
+                    499.0,
+                    14,
+                    "Car Culture: Hammer Drop",
+                    2024,
+                    "Laguna Seca Blue",
+                    "/static/images/cars/bmw_m3_e46.svg",
+                    "Mint blister card with Real Riders rubber tires and full metal/metal chassis.",
+                    0,
+                    0,
+                    0.0,
+                ),
+                (
+                    "BMW M4 GT3",
+                    "BMW",
+                    "Open Piece",
+                    249.0,
+                    2,
+                    "HW Race Day",
+                    2025,
+                    "Alpine White",
+                    "/static/images/cars/bmw_m4_gt3.svg",
+                    "Loose mint display piece kept in acrylic protector; crisp M-stripes tampo.",
+                    0,
+                    0,
+                    0.0,
+                ),
+                (
+                    "BMW 2002 Turbo",
+                    "BMW",
+                    "Sealed",
+                    349.0,
+                    6,
+                    "HW Turbo",
+                    2024,
+                    "Chamonix White",
+                    "/static/images/cars/bmw_2002.svg",
+                    "Classic Bavarian box-flare coupe on factory card.",
+                    0,
+                    0,
+                    0.0,
+                ),
+                (
+                    "Porsche 911 GT3 RS (992)",
+                    "Porsche",
+                    "Sealed",
+                    599.0,
+                    3,
+                    "Boulevard Premium",
+                    2025,
+                    "Signal Yellow",
+                    "/static/images/cars/porsche_gt3rs.svg",
+                    "High-downforce swan-neck wing casting with detailed headlights.",
+                    0,
+                    0,
+                    0.0,
+                ),
+                (
+                    "Nissan Skyline GT-R (BNR34)",
+                    "JDM",
+                    "Sealed",
+                    649.0,
+                    2,
+                    "Fast & Furious Premium",
+                    2024,
+                    "Bayside Blue",
+                    "/static/images/cars/nissan_r34.svg",
+                    "Collector favorite R34 casting, factory sealed J-hook card.",
+                    0,
+                    0,
+                    0.0,
+                ),
+                (
+                    "Honda Civic Type R (EK9)",
+                    "JDM",
+                    "Open Piece",
+                    219.0,
+                    11,
+                    "HW J-Imports",
+                    2024,
+                    "Championship White",
+                    "/static/images/cars/honda_ek9.svg",
+                    "Unboxed pocket car in spotless condition with red interior.",
+                    0,
+                    0,
+                    0.0,
+                ),
+                (
+                    "1969 Dodge Charger R/T",
+                    "Muscle",
+                    "Sealed",
+                    299.0,
+                    12,
+                    "HW Muscle Mania",
+                    2025,
+                    "Gloss Black",
+                    "/static/images/cars/dodge_charger.svg",
+                    "Iconic blower-hood American muscle casting, sealed mainline card.",
+                    0,
+                    0,
+                    0.0,
+                ),
+                (
+                    "Ford Mustang Dark Horse",
+                    "Muscle",
+                    "Open Piece",
+                    199.0,
+                    5,
+                    "Then and Now",
+                    2025,
+                    "Blue Ember",
+                    "/static/images/cars/mustang_dark.svg",
+                    "Loose collector piece with clean metallic flake paint.",
+                    0,
+                    0,
+                    0.0,
+                ),
+                (
+                    "Lamborghini Huracan Sterrato",
+                    "Exotics",
+                    "Sealed",
+                    379.0,
+                    7,
+                    "HW Exotics",
+                    2025,
+                    "Verde Mantis",
+                    "/static/images/cars/lambo_sterrato.svg",
+                    "Off-road supercar casting with roof scoop and rally lights.",
+                    0,
+                    0,
+                    0.0,
+                ),
+                (
+                    "McLaren F1 GTR",
+                    "Exotics",
+                    "Sealed",
+                    549.0,
+                    1,
+                    "Speed Machines",
+                    2024,
+                    "Papaya Orange",
+                    "/static/images/cars/mclaren_f1.svg",
+                    "Final card in vault! Legendary Le Mans silhouette casting.",
+                    0,
+                    0,
+                    0.0,
+                ),
+                (
+                    "Twin Mill III",
+                    "Track",
+                    "Open Piece",
+                    149.0,
+                    18,
+                    "HW Track Stars",
+                    2025,
+                    "Spectraflame Red",
+                    "/static/images/cars/twin_mill.svg",
+                    "Track-tuned twin-engine legend, smooth axles for orange track loops.",
+                    0,
+                    0,
+                    0.0,
+                ),
+                (
+                    "Toyota Tacoma TRD Pro",
+                    "Trucks & SUVs",
+                    "Sealed",
+                    329.0,
+                    8,
+                    "HW Hot Trucks",
+                    2024,
+                    "Solar Octane",
+                    "/static/images/cars/toyota_tacoma.svg",
+                    "Lifted off-roader with bed rack detail on sealed international card.",
+                    0,
+                    0,
+                    0.0,
+                ),
+                (
+                    "Porsche 964 RWB Stella Artois (Pre-Book)",
+                    "Porsche",
+                    "Sealed",
+                    1299.0,
+                    10,
+                    "RLC / Car Culture Collector Drop",
+                    2026,
+                    "Gloss Black",
+                    "/static/images/cars/porsche_gt3rs.svg",
+                    "Upcoming collector import drop! Pay advance booking now; pay remaining balance once shipment lands.",
+                    1,
+                    10,
+                    399.0,
+                ),
+            ]
+            for car in seed_cars:
+                cur = conn.execute(
+                    """
+                    INSERT INTO products
+                    (car_name, category, condition, price, quantity, series, year, color, image_url, description,
+                     is_prebook, prebook_total_slots, prebook_advance_amount, prebook_in_stock, is_active, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?)
+                    """,
+                    (*car, now, now),
+                )
+                if car[8]:
+                    conn.execute(
+                        """
+                        INSERT INTO product_media (product_id, media_type, media_url, sort_order, created_at)
+                        VALUES (?, 'image', ?, 0, ?)
+                        """,
+                        (cur.lastrowid, car[8], now),
+                    )
+        else:
+            # Backfill product_media for any existing products lacking a media row
+            for p in conn.execute("SELECT id, image_url FROM products WHERE image_url != ''").fetchall():
+                has_media = conn.execute(
+                    "SELECT id FROM product_media WHERE product_id = ? LIMIT 1", (p["id"],)
+                ).fetchone()
+                if not has_media:
+                    conn.execute(
+                        """
+                        INSERT INTO product_media (product_id, media_type, media_url, sort_order, created_at)
+                        VALUES (?, 'image', ?, 0, ?)
+                        """,
+                        (p["id"], p["image_url"], now),
+                    )
+    finally:
+        conn.close()
+
+
+def get_settings(conn: sqlite3.Connection) -> dict:
+    """Return all store settings as a dictionary."""
+    rows = conn.execute("SELECT key, value FROM settings").fetchall()
+    return {row["key"]: row["value"] for row in rows}

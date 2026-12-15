@@ -1,0 +1,184 @@
+{% extends "base.html" %}
+{% block title %}UPI Checkout — HotWheels Vault{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Checkout &amp; UPI Payment</h1>
+    <p class="muted">Signed in as <strong>{{ current_user_email }}</strong> &middot; All fields including payment screenshot are required</p>
+  </div>
+  <a href="{{ url_for('cart_view') }}" class="btn btn-outline">Back to Cart</a>
+</div>
+
+<div class="checkout-layout">
+  <form
+    method="post"
+    action="{{ url_for('checkout') }}"
+    enctype="multipart/form-data"
+    class="card checkout-form"
+    id="checkout-form"
+  >
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
+
+    <section class="checkout-section">
+      <h3>1. Delivery Details</h3>
+      <div class="form-grid">
+        <div class="field">
+          <label for="shipping_name">Recipient Name *</label>
+          <input
+            id="shipping_name"
+            type="text"
+            name="shipping_name"
+            value="{{ form_data.shipping_name if form_data else current_user_name }}"
+            minlength="2"
+            required
+            class="input"
+          >
+        </div>
+        <div class="field">
+          <label for="shipping_phone">Phone Number *</label>
+          <input
+            id="shipping_phone"
+            type="tel"
+            name="shipping_phone"
+            value="{{ form_data.shipping_phone if form_data else '' }}"
+            placeholder="+91 98765 43210"
+            minlength="7"
+            required
+            class="input"
+          >
+        </div>
+      </div>
+      <div class="field">
+        <label for="shipping_address">Full Shipping Address *</label>
+        <textarea
+          id="shipping_address"
+          name="shipping_address"
+          rows="2"
+          placeholder="House/Flat No, Street, City, State, PIN Code"
+          minlength="6"
+          required
+          class="input"
+        >{{ form_data.shipping_address if form_data else '' }}</textarea>
+      </div>
+    </section>
+
+    <section class="checkout-section upi-box">
+      <h3>2. Pay via Admin UPI ID</h3>
+      <p class="muted small">{{ store_settings.get('store_note', 'Pay exact order total via any UPI app and upload your UTR & payment screenshot below.') }}</p>
+
+      <div class="upi-grid">
+        <div class="qr-card">
+          {{ qr_svg|safe }}
+          <div class="muted small mt-8">Scan with GPay / PhonePe / Paytm</div>
+        </div>
+        <div class="upi-details">
+          <div class="upi-row">
+            <span class="muted small">Payee Name</span>
+            <strong>{{ payee_name }}</strong>
+          </div>
+          <div class="upi-row">
+            <span class="muted small">Admin UPI ID</span>
+            <div class="upi-copy-wrap">
+              <code id="admin-upi-id" class="upi-code">{{ upi_id }}</code>
+              <button type="button" class="btn btn-outline btn-sm" id="copy-upi-btn" data-upi="{{ upi_id }}">Copy</button>
+            </div>
+          </div>
+          <div class="upi-row">
+            <span class="muted small">Amount to Pay Now</span>
+            <strong class="price-big">&#8377;{{ "%.2f"|format(total) }}</strong>
+          </div>
+          <a href="{{ upi_uri }}" class="btn btn-outline btn-sm mt-8">Open in UPI App</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="checkout-section">
+      <h3>3. Upload Payment Transaction Details</h3>
+      <div class="form-grid">
+        <div class="field">
+          <label for="transaction_ref">UPI Transaction ID / UTR Number *</label>
+          <input
+            id="transaction_ref"
+            type="text"
+            name="transaction_ref"
+            value="{{ form_data.transaction_ref if form_data else '' }}"
+            placeholder="e.g., 434912883920 or T2412..."
+            minlength="4"
+            required
+            class="input"
+          >
+        </div>
+        <div class="field">
+          <label for="payment_app">UPI App Used *</label>
+          <select id="payment_app" name="payment_app" required class="input">
+            <option value="Google Pay" {% if form_data and form_data.payment_app == 'Google Pay' %}selected{% endif %}>Google Pay</option>
+            <option value="PhonePe" {% if form_data and form_data.payment_app == 'PhonePe' %}selected{% endif %}>PhonePe</option>
+            <option value="Paytm" {% if form_data and form_data.payment_app == 'Paytm' %}selected{% endif %}>Paytm</option>
+            <option value="BHIM UPI" {% if form_data and form_data.payment_app == 'BHIM UPI' %}selected{% endif %}>BHIM UPI</option>
+            <option value="Other UPI App" {% if form_data and form_data.payment_app == 'Other UPI App' %}selected{% endif %}>Other UPI App</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="receipt_file">Payment Screenshot / Proof (SS) * (PNG, JPG, JPEG, WEBP, PDF)</label>
+        <input
+          id="receipt_file"
+          type="file"
+          name="receipt_file"
+          accept=".png,.jpg,.jpeg,.webp,.pdf"
+          required
+          class="input file-input"
+        >
+        <small class="hint">Mandatory: upload the screenshot of your completed UPI transaction. Admin will receive all details by email.</small>
+      </div>
+
+      <div class="field">
+        <label for="payment_notes">Additional Notes (Optional)</label>
+        <input
+          id="payment_notes"
+          type="text"
+          name="payment_notes"
+          value="{{ form_data.payment_notes if form_data else '' }}"
+          placeholder="Optional remark or protector sleeve request"
+          class="input"
+        >
+      </div>
+
+      <div class="idem-note">
+        <span>Idempotency Key: <code>{{ idempotency_key[:18] }}...</code> (Protected against duplicate submissions)</span>
+      </div>
+
+      <button type="submit" class="btn btn-primary btn-block mt-12" id="submit-order-btn">
+        Submit Payment Details &amp; Place Order
+      </button>
+    </section>
+  </form>
+
+  <aside class="card summary-card">
+    <h3>Order Summary</h3>
+    <div class="summary-items">
+      {% for entry in items %}
+        {% set car = entry.product %}
+        <div class="summary-item-row">
+          <div>
+            <strong>{{ car.car_name }}</strong>
+            <div class="muted small">{{ car.category }} &middot; {{ car.condition }} &times; {{ entry.requested_qty }}</div>
+            {% if entry.is_prebook %}
+              <div class="text-warn small">Pre-Book Advance (Balance on arrival: &#8377;{{ "%.2f"|format(entry.balance_due) }})</div>
+            {% endif %}
+          </div>
+          <span>&#8377;{{ "%.2f"|format(entry.line_total) }}</span>
+        </div>
+      {% endfor %}
+    </div>
+    <hr class="divider">
+    <div class="summary-row total-row">
+      <span>Payable Now</span>
+      <strong>&#8377;{{ "%.2f"|format(total) }}</strong>
+    </div>
+  </aside>
+</div>
+{% endblock %}

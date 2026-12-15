@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% block title %}My Orders — HotWheels Vault{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>My Orders</h1>
+    <p class="muted">Order history, payment breakdown &amp; status updates for <strong>{{ current_user_email }}</strong></p>
+  </div>
+  <a href="{{ url_for('index') }}" class="btn btn-primary">Shop More Cars</a>
+</div>
+
+{% if orders %}
+  <div class="orders-stack">
+    {% for order in orders %}
+      <article class="card order-card">
+        <div class="order-card-head">
+          <div>
+            <a href="{{ url_for('buyer_order_detail', order_code=order.order_code) }}" class="order-code-link">
+              <strong>{{ order.order_code }}</strong>
+            </a>
+            <span class="muted small"> &middot; {{ order.created_at }}</span>
+          </div>
+          <div class="order-head-right">
+            <span class="status-badge status-{{ order.status|lower|replace(' ', '-') }}">
+              {{ 'Approved & Shipped' if order.status == 'Approved' else order.status }}
+            </span>
+            <strong class="price-tag">&#8377;{{ "%.2f"|format(order.total_paid_so_far) }} paid</strong>
+          </div>
+        </div>
+
+        <div class="order-meta-line">
+          <span>UTR: <code>{{ order.transaction_ref }}</code></span>
+          <span>Paid To: <code>{{ order.upi_id_used }}</code></span>
+          <span>Via: {{ order.payment_app }}</span>
+          {% if order.tracking_number %}
+            <span>Tracking ({{ order.courier_name or 'Delhivery app' }}): <code>{{ order.tracking_number }}</code></span>
+          {% endif %}
+          {% if order.receipt_filename %}
+            <a href="{{ url_for('serve_receipt', filename=order.receipt_filename) }}" target="_blank" class="link-accent">Receipt</a>
+          {% endif %}
+        </div>
+
+        {% if order.total_balance_due > 0 %}
+          <div class="balance-summary-strip mb-12">
+            <span>Total Order: <strong>&#8377;{{ "%.2f"|format(order.full_order_total) }}</strong></span>
+            <span>Advance Paid: <strong>&#8377;{{ "%.2f"|format(order.advance_paid) }}</strong></span>
+            <span>Balance Paid: <strong>&#8377;{{ "%.2f"|format(order.balance_paid_amount) }}</strong></span>
+            <span>
+              Remaining Balance To Pay:
+              <strong class="{{ 'text-warn' if order.balance_remaining > 0 else 'avail-high' }}">
+                &#8377;{{ "%.2f"|format(order.balance_remaining) }}
+              </strong>
+            </span>
+          </div>
+        {% endif %}
+
+        {% if order.status == 'Rejected' %}
+          <div class="flash flash-danger mb-12">
+            <strong>Order Rejected:</strong> {{ order.rejection_reason or 'Improper screenshot or payment details.' }}
+            <div class="mt-4">
+              <a href="{{ url_for('buyer_order_detail', order_code=order.order_code) }}" class="btn btn-primary btn-xs">
+                Resubmit Payment Details &amp; Screenshot
+              </a>
+            </div>
+          </div>
+        {% elif order.status == 'Hold' %}
+          <div class="flash flash-warning mb-12">
+            <strong>On Hold:</strong> {{ order.rejection_reason or 'Seller is reviewing your order.' }}
+          </div>
+        {% elif order.status == 'Cancelled' %}
+          <div class="flash flash-danger mb-12">
+            <strong>Cancelled:</strong> {{ order.rejection_reason or 'Order cancelled.' }} (No changes allowed)
+          </div>
+        {% elif order.balance_status == 'Approved' %}
+          <div class="flash flash-success mb-12">
+            <strong>Balance Payment Verified!</strong> Full payment (&#8377;{{ "%.2f"|format(order.full_order_total) }}) completed.
+          </div>
+        {% elif order.balance_status == 'Pending Verification' %}
+          <div class="flash flash-info mb-12">
+            <strong>Balance Payment Submitted (&#8377;{{ "%.2f"|format(order.balance_paid_amount) }})</strong> &middot; UTR: <code>{{ order.balance_transaction_ref }}</code> &middot; Pending Seller Verification.
+          </div>
+        {% elif order.balance_payment_requested and order.balance_remaining > 0 %}
+          <div class="flash flash-warning mb-12">
+            <strong>Pre-Booked Stock Arrived! Balance Amount To Pay: &#8377;{{ "%.2f"|format(order.balance_remaining) }}</strong>
+            (You paid &#8377;{{ "%.2f"|format(order.advance_paid) }} advance out of &#8377;{{ "%.2f"|format(order.full_order_total) }}).
+            {% if order.balance_status == 'Rejected' %}
+              <div class="text-danger small mt-4">Previous balance submission was rejected. Please upload a clear payment screenshot.</div>
+            {% endif %}
+            <div class="mt-4">
+              <a href="{{ url_for('buyer_order_detail', order_code=order.order_code) }}" class="btn btn-primary btn-xs">
+                Pay Remaining &#8377;{{ "%.2f"|format(order.balance_remaining) }} Now
+              </a>
+            </div>
+          </div>
+        {% endif %}
+
+        <ul class="order-item-pills">
+          {% for item in order.line_items %}
+            <li>
+              {{ item.car_name }} ({{ item.category }} &middot; {{ item.condition }}) &times; {{ item.quantity }} — Advance Paid: &#8377;{{ "%.2f"|format(item.line_total) }}
+              {% if item.is_prebook %}
+                <span class="text-warn small">(Full: &#8377;{{ "%.2f"|format(item.full_line_total) }} &middot; Balance: &#8377;{{ "%.2f"|format(item.balance_due) }})</span>
+              {% endif %}
+            </li>
+          {% endfor %}
+        </ul>
+      </article>
+    {% endfor %}
+  </div>
+{% else %}
+  <div class="empty-state">
+    <h3>No orders yet</h3>
+    <p>You haven't placed any Hot Wheels orders with this Gmail account yet.</p>
+    <a href="{{ url_for('index') }}" class="btn btn-primary">Browse Collection</a>
+  </div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% block title %}Your Cart — HotWheels Vault{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Your Garage Cart</h1>
+    <p class="muted">Adding to cart is free. Sign in with a real (non-temporary) Gmail account when checking out.</p>
+  </div>
+  <a href="{{ url_for('index') }}" class="btn btn-outline">Continue Browsing</a>
+</div>
+
+{% if items %}
+  <div class="cart-layout">
+    <div class="card cart-items-card">
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Car</th>
+              <th>Condition</th>
+              <th>Availability</th>
+              <th>Payable Now</th>
+              <th>Quantity</th>
+              <th>Line Total</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for entry in items %}
+              {% set car = entry.product %}
+              <tr>
+                <td>
+                  <div class="cart-item-info">
+                    <img src="{{ car.image_url or url_for('car_art_svg', product_id=car.id) }}" alt="{{ car.car_name }}" class="mini-thumb">
+                    <div>
+                      <a href="{{ url_for('product_detail', product_id=car.id) }}" target="_blank" rel="noopener">
+                        <strong>{{ car.car_name }}</strong>
+                      </a>
+                      <div class="muted small">{{ car.category }} &middot; {{ car.series }}</div>
+                      {% if entry.is_prebook %}
+                        <div class="text-warn small">Pre-Book Advance (Total: &#8377;{{ "%.2f"|format(entry.full_unit_price) }} | Balance later: &#8377;{{ "%.2f"|format(entry.balance_due) }})</div>
+                      {% endif %}
+                      {% if not entry.stock_ok %}
+                        <div class="text-danger small">Only {{ car.quantity }} available right now!</div>
+                      {% endif %}
+                    </div>
+                  </div>
+                </td>
+                <td><span class="cond-pill">{{ car.condition }}</span></td>
+                <td>
+                  <span class="avail-badge avail-{{ entry.availability.tier }}">
+                    {{ entry.availability.label }} ({{ car.quantity }})
+                  </span>
+                </td>
+                <td>&#8377;{{ "%.2f"|format(entry.unit_payable) }}</td>
+                <td>
+                  <form method="post" action="{{ url_for('cart_update') }}" class="qty-form">
+                    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="product_id" value="{{ car.id }}">
+                    <input
+                      type="number"
+                      name="quantity"
+                      min="0"
+                      max="{{ car.quantity }}"
+                      value="{{ entry.requested_qty }}"
+                      class="input qty-input"
+                    >
+                    <button type="submit" class="btn btn-ghost btn-sm">Update</button>
+                  </form>
+                </td>
+                <td><strong>&#8377;{{ "%.2f"|format(entry.line_total) }}</strong></td>
+                <td>
+                  <form method="post" action="{{ url_for('cart_remove') }}">
+                    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="product_id" value="{{ car.id }}">
+                    <button type="submit" class="btn btn-danger-ghost btn-sm">Remove</button>
+                  </form>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="cart-actions-bar">
+        <form method="post" action="{{ url_for('cart_clear') }}">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="btn btn-ghost btn-sm">Clear Cart</button>
+        </form>
+      </div>
+    </div>
+
+    <aside class="card summary-card">
+      <h3>Order Summary</h3>
+      <div class="summary-row">
+        <span>Total Items</span>
+        <strong>{{ cart_count }}</strong>
+      </div>
+      <div class="summary-row">
+        <span>Payment Method</span>
+        <span>Direct UPI</span>
+      </div>
+      <hr class="divider">
+      <div class="summary-row total-row">
+        <span>Payable Now</span>
+        <strong>&#8377;{{ "%.2f"|format(total) }}</strong>
+      </div>
+
+      {% if has_stock_issue %}
+        <p class="text-danger small">Please adjust quantities to match available stock before checkout.</p>
+        <button class="btn btn-disabled btn-block" disabled>Resolve Stock First</button>
+      {% elif current_role == 'buyer' %}
+        <a href="{{ url_for('checkout') }}" class="btn btn-primary btn-block">Proceed to UPI Checkout</a>
+      {% else %}
+        <a href="{{ url_for('login', next='/checkout') }}" class="btn btn-primary btn-block">
+          Login with Gmail to Checkout
+        </a>
+        <p class="muted small text-center mt-8">No account yet? Register your personal <strong>@gmail.com</strong> (no temporary emails).</p>
+      {% endif %}
+    </aside>
+  </div>
+{% else %}
+  <div class="empty-state">
+    <h3>Your cart is empty</h3>
+    <p>Explore BMW, Porsche, JDM, Muscle, and Exotics castings and add them to your cart for free.</p>
+    <a href="{{ url_for('index') }}" class="btn btn-primary">Browse Hot Wheels</a>
+  </div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block title %}Sign In — HotWheels Vault{% endblock %}
+
+{% block content %}
+<div class="auth-shell">
+  <div class="card auth-card">
+    <div class="auth-header">
+      <h1>Welcome to HotWheels Vault</h1>
+      <p class="muted">
+        Buyers sign in with an authentic, non-temporary <strong>@gmail.com</strong> account to purchase.
+        Sellers enter Admin ID &amp; Password to open the Admin Panel.
+      </p>
+    </div>
+
+    <div class="auth-tabs" role="tablist">
+      <button type="button" class="tab-btn {% if active_tab == 'buyer' %}active{% endif %}" data-tab="buyer">
+        Buyer Sign In (Gmail)
+      </button>
+      <button type="button" class="tab-btn {% if active_tab == 'register' %}active{% endif %}" data-tab="register">
+        New Buyer (Gmail)
+      </button>
+      <button type="button" class="tab-btn {% if active_tab == 'admin' %}active{% endif %}" data-tab="admin">
+        Admin / Seller
+      </button>
+    </div>
+
+    <!-- Buyer Sign In -->
+    <form method="post" action="{{ url_for('login') }}" class="auth-panel {% if active_tab == 'buyer' %}active{% endif %}" data-panel="buyer">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="login_mode" value="buyer_login">
+      <input type="hidden" name="next" value="{{ next_url }}">
+
+      <div class="field">
+        <label for="buyer-email">Gmail Address</label>
+        <input
+          id="buyer-email"
+          type="email"
+          name="email"
+          value="{{ prefill_email or '' }}"
+          placeholder="collector@gmail.com"
+          required
+          class="input"
+        >
+        <small class="hint">Primary @gmail.com only (disposable / +alias emails are blocked).</small>
+      </div>
+
+      <div class="field">
+        <label for="buyer-pass">Password</label>
+        <input id="buyer-pass" type="password" name="password" placeholder="Enter your password" required class="input">
+      </div>
+
+      <button type="submit" class="btn btn-primary btn-block">Sign In as Buyer</button>
+      <p class="muted small text-center mt-12">
+        First time here? Switch to <strong>New Buyer (Gmail)</strong> above to register your Gmail.
+      </p>
+    </form>
+
+    <!-- Buyer Register -->
+    <form method="post" action="{{ url_for('login') }}" class="auth-panel {% if active_tab == 'register' %}active{% endif %}" data-panel="register">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="login_mode" value="buyer_register">
+      <input type="hidden" name="next" value="{{ next_url }}">
+
+      <div class="field">
+        <label for="reg-name">Full Name</label>
+        <input id="reg-name" type="text" name="name" placeholder="Alex Mercer" required class="input">
+      </div>
+
+      <div class="field">
+        <label for="reg-email">Gmail Address</label>
+        <input
+          id="reg-email"
+          type="email"
+          name="email"
+          value="{{ prefill_email or '' }}"
+          placeholder="yourname@gmail.com"
+          pattern="^[a-zA-Z0-9._-]+@gmail\.com$"
+          title="Enter your primary @gmail.com address (no temporary emails or '+' aliases)"
+          required
+          class="input"
+        >
+        <small class="hint">Must be a genuine @gmail.com account (temporary / disposable / '+' alias IDs are rejected).</small>
+      </div>
+
+      <div class="field">
+        <label for="reg-pass">Create Password</label>
+        <input id="reg-pass" type="password" name="password" minlength="4" placeholder="At least 4 characters" required class="input">
+      </div>
+
+      <button type="submit" class="btn btn-primary btn-block">Register Gmail &amp; Continue</button>
+    </form>
+
+    <!-- Admin / Seller Login -->
+    <form method="post" action="{{ url_for('login') }}" class="auth-panel {% if active_tab == 'admin' %}active{% endif %}" data-panel="admin">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="login_mode" value="admin_login">
+      <input type="hidden" name="next" value="{{ next_url }}">
+
+      <div class="field">
+        <label for="admin-id">Admin ID</label>
+        <input id="admin-id" type="text" name="admin_id" placeholder="Enter Admin ID" required class="input">
+      </div>
+
+      <div class="field">
+        <label for="admin-pass">Password</label>
+        <input id="admin-pass" type="password" name="password" placeholder="Enter Admin Password" required class="input">
+      </div>
+
+      <button type="submit" class="btn btn-primary btn-block">Open Admin Panel</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

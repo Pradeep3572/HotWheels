@@ -1,0 +1,299 @@
+{% extends "base.html" %}
+{% block title %}Order {{ order.order_code }} — HotWheels Vault{% endblock %}
+
+{% block content %}
+<div class="card confirm-card">
+  {% if idempotent_replay %}
+    <div class="flash flash-info">
+      Duplicate checkout submission detected via idempotency key. Showing your original order — inventory was deducted only once.
+    </div>
+  {% endif %}
+
+  <div class="confirm-head">
+    <div>
+      <span class="eyebrow">ORDER {{ order.order_type|upper }}</span>
+      <h1>{{ order.order_code }}</h1>
+      <p class="muted">Placed on {{ order.created_at }} &middot; Paid to <code>{{ order.upi_id_used }}</code></p>
+    </div>
+    <span class="status-badge status-{{ order.status|lower|replace(' ', '-') }}">
+      {{ 'Approved & Shipped' if order.status == 'Approved' else order.status }}
+    </span>
+  </div>
+
+  {% if order.status == 'Approved' %}
+    <div class="flash flash-success mt-12">
+      <strong>Order Approved &amp; Shipped!</strong>
+      Courier: <strong>{{ order.courier_name or 'Delhivery app' }}</strong>
+      {% if order.tracking_number %}
+        &middot; Tracking Number: <code>{{ order.tracking_number }}</code>
+      {% endif %}
+    </div>
+  {% elif order.status == 'Hold' %}
+    <div class="flash flash-warning mt-12">
+      <strong>Order On Hold.</strong>
+      {% if order.rejection_reason %}
+        Seller Note: {{ order.rejection_reason }}
+      {% else %}
+        Your order is temporarily on hold while the seller reviews your details.
+      {% endif %}
+    </div>
+  {% elif order.status == 'Rejected' %}
+    <div class="flash flash-danger mt-12">
+      <strong>Order Rejected by Seller — Action Required.</strong><br>
+      Reason: <strong>{{ order.rejection_reason or 'Improper payment screenshot or transaction details.' }}</strong><br>
+      Please resubmit your corrected UTR and payment screenshot below.
+    </div>
+  {% elif order.status == 'Cancelled' %}
+    <div class="flash flash-danger mt-12">
+      <strong>Order Cancelled.</strong>
+      {% if order.rejection_reason %}
+        Reason: {{ order.rejection_reason }} &middot;
+      {% endif %}
+      This order is closed and no changes can be made.
+    </div>
+  {% endif %}
+
+  {% if order.total_balance_due > 0 %}
+    <div class="balance-summary-strip mt-12">
+      <span>Total Order Value: <strong>&#8377;{{ "%.2f"|format(order.full_order_total) }}</strong></span>
+      <span>Advance Paid: <strong>&#8377;{{ "%.2f"|format(order.advance_paid) }}</strong></span>
+      <span>Balance Paid: <strong>&#8377;{{ "%.2f"|format(order.balance_paid_amount) }}</strong></span>
+      <span>
+        Remaining Balance To Pay:
+        <strong class="{{ 'text-warn' if order.balance_remaining > 0 else '' }}">
+          &#8377;{{ "%.2f"|format(order.balance_remaining) }}
+        </strong>
+      </span>
+    </div>
+  {% endif %}
+
+  <div class="confirm-grid">
+    <div class="confirm-box">
+      <h3>Transaction Details</h3>
+      <div class="kv-row"><span>UTR / Ref ID</span><strong><code>{{ order.transaction_ref }}</code></strong></div>
+      <div class="kv-row"><span>UPI App</span><span>{{ order.payment_app }}</span></div>
+      <div class="kv-row"><span>Idempotency Key</span><code>{{ order.idempotency_key }}</code></div>
+      {% if order.payment_notes %}
+        <div class="kv-row"><span>Notes</span><span>{{ order.payment_notes }}</span></div>
+      {% endif %}
+      {% if order.receipt_filename %}
+        <div class="kv-row">
+          <span>Uploaded Screenshot</span>
+          <a href="{{ url_for('serve_receipt', filename=order.receipt_filename) }}" target="_blank" class="link-accent">
+            View Payment Proof
+          </a>
+        </div>
+      {% endif %}
+      {% if order.balance_transaction_ref %}
+        <hr class="divider">
+        <div class="kv-row"><span>Balance UTR</span><strong><code>{{ order.balance_transaction_ref }}</code></strong></div>
+        <div class="kv-row"><span>Balance Status</span><strong>{{ order.balance_status }}</strong></div>
+        {% if order.balance_receipt_filename %}
+          <div class="kv-row">
+            <span>Balance Screenshot</span>
+            <a href="{{ url_for('serve_receipt', filename=order.balance_receipt_filename) }}" target="_blank" class="link-accent">
+              View Balance Proof
+            </a>
+          </div>
+        {% endif %}
+      {% endif %}
+    </div>
+
+    <div class="confirm-box">
+      <h3>Delivery &amp; Tracking</h3>
+      <p><strong>{{ order.shipping_name }}</strong></p>
+      <p>{{ order.shipping_phone }}</p>
+      <p class="muted">{{ order.shipping_address }}</p>
+      {% if order.tracking_number %}
+        <div class="kv-row mt-8">
+          <span>Tracking ({{ order.courier_name or 'Delhivery app' }})</span>
+          <strong><code>{{ order.tracking_number }}</code></strong>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if order.balance_payment_requested and order.balance_remaining > 0 and order.balance_status in ('', 'Rejected') %}
+    <section class="card mt-20 upi-box">
+      <h3>Pay Remaining Pre-Booking Balance: &#8377;{{ "%.2f"|format(order.balance_remaining) }}</h3>
+      <p class="muted small mb-12">
+        Your pre-booked Hot Wheels car is now in stock! Pay the remaining balance of
+        <strong>&#8377;{{ "%.2f"|format(order.balance_remaining) }}</strong> (Total &#8377;{{ "%.2f"|format(order.full_order_total) }} &minus; Advance &#8377;{{ "%.2f"|format(order.advance_paid) }})
+        to Admin UPI ID below and upload your balance UTR &amp; screenshot.
+      </p>
+      {% if order.balance_status == 'Rejected' %}
+        <div class="flash flash-danger mb-12">Your previous balance screenshot could not be verified. Please upload a clear payment proof.</div>
+      {% endif %}
+
+      <div class="upi-grid">
+        <div class="qr-card">
+          {{ balance_qr_svg|safe }}
+          <div class="muted small mt-8">Scan to pay &#8377;{{ "%.2f"|format(order.balance_remaining) }}</div>
+        </div>
+        <div class="upi-details">
+          <div class="upi-row">
+            <span class="muted small">Payee Name</span>
+            <strong>{{ balance_payee_name }}</strong>
+          </div>
+          <div class="upi-row">
+            <span class="muted small">Admin UPI ID</span>
+            <div class="upi-copy-wrap">
+              <code class="upi-code">{{ balance_upi_id }}</code>
+              <button type="button" class="btn btn-outline btn-sm" id="copy-upi-btn" data-upi="{{ balance_upi_id }}">Copy</button>
+            </div>
+          </div>
+          <div class="upi-row">
+            <span class="muted small">Balance Due Now</span>
+            <strong class="price-big">&#8377;{{ "%.2f"|format(order.balance_remaining) }}</strong>
+          </div>
+        </div>
+      </div>
+
+      <form
+        method="post"
+        action="{{ url_for('buyer_pay_balance', order_code=order.order_code) }}"
+        enctype="multipart/form-data"
+        class="stack-form mt-12"
+      >
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <div class="form-grid">
+          <div class="field">
+            <label for="bal_utr">Balance UPI Transaction ID / UTR *</label>
+            <input id="bal_utr" type="text" name="balance_transaction_ref" minlength="4" required class="input" placeholder="e.g., 512345678901">
+          </div>
+          <div class="field">
+            <label for="bal_app">UPI App Used *</label>
+            <select id="bal_app" name="balance_payment_app" required class="input">
+              <option value="Google Pay">Google Pay</option>
+              <option value="PhonePe">PhonePe</option>
+              <option value="Paytm">Paytm</option>
+              <option value="BHIM UPI">BHIM UPI</option>
+              <option value="Other UPI App">Other UPI App</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="bal_ss">Balance Payment Screenshot (SS) *</label>
+          <input id="bal_ss" type="file" name="balance_receipt_file" accept=".png,.jpg,.jpeg,.webp,.pdf" required class="input file-input">
+        </div>
+        <button type="submit" class="btn btn-primary">Submit Balance Payment (&#8377;{{ "%.2f"|format(order.balance_remaining) }})</button>
+      </form>
+    </section>
+  {% elif order.balance_status == 'Pending Verification' %}
+    <div class="flash flash-info mt-20">
+      <strong>Balance Payment Submitted (&#8377;{{ "%.2f"|format(order.balance_paid_amount) }}):</strong>
+      UTR <code>{{ order.balance_transaction_ref }}</code> is pending seller verification.
+    </div>
+  {% elif order.balance_status == 'Approved' %}
+    <div class="flash flash-success mt-20">
+      <strong>Balance Payment Verified!</strong> Full payment (&#8377;{{ "%.2f"|format(order.full_order_total) }}) is complete.
+    </div>
+  {% endif %}
+
+  {% if order.status == 'Rejected' %}
+    <section class="card mt-20 resubmit-box">
+      <h3>Resubmit Payment Details &amp; Screenshot</h3>
+      <p class="muted small mb-12">Upload a clear payment screenshot and valid UTR to send this order back for seller verification.</p>
+      <form
+        method="post"
+        action="{{ url_for('buyer_resubmit_order', order_code=order.order_code) }}"
+        enctype="multipart/form-data"
+        class="stack-form"
+      >
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <div class="form-grid">
+          <div class="field">
+            <label for="resubmit_utr">Updated UPI Transaction ID / UTR *</label>
+            <input
+              id="resubmit_utr"
+              type="text"
+              name="transaction_ref"
+              value="{{ order.transaction_ref }}"
+              minlength="4"
+              required
+              class="input"
+            >
+          </div>
+          <div class="field">
+            <label for="resubmit_app">UPI App Used *</label>
+            <select id="resubmit_app" name="payment_app" required class="input">
+              <option value="Google Pay" {% if order.payment_app == 'Google Pay' %}selected{% endif %}>Google Pay</option>
+              <option value="PhonePe" {% if order.payment_app == 'PhonePe' %}selected{% endif %}>PhonePe</option>
+              <option value="Paytm" {% if order.payment_app == 'Paytm' %}selected{% endif %}>Paytm</option>
+              <option value="BHIM UPI" {% if order.payment_app == 'BHIM UPI' %}selected{% endif %}>BHIM UPI</option>
+              <option value="Other UPI App" {% if order.payment_app == 'Other UPI App' %}selected{% endif %}>Other UPI App</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="resubmit_ss">New Payment Screenshot / Proof (SS) *</label>
+          <input
+            id="resubmit_ss"
+            type="file"
+            name="receipt_file"
+            accept=".png,.jpg,.jpeg,.webp,.pdf"
+            required
+            class="input file-input"
+          >
+        </div>
+        <div class="field">
+          <label for="resubmit_notes">Notes (Optional)</label>
+          <input
+            id="resubmit_notes"
+            type="text"
+            name="payment_notes"
+            value="{{ order.payment_notes }}"
+            placeholder="Clarification for seller..."
+            class="input"
+          >
+        </div>
+        <button type="submit" class="btn btn-primary">Resubmit Payment Details</button>
+      </form>
+    </section>
+  {% endif %}
+
+  <h3 class="mt-20">Cars Purchased</h3>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Hot Wheels Car</th>
+          <th>Category</th>
+          <th>Condition</th>
+          <th>Advance / Unit Paid</th>
+          <th>Qty</th>
+          <th>Advance Paid</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in order_items %}
+          <tr>
+            <td>
+              <strong>{{ item.car_name }}</strong>
+              {% if item.is_prebook %}
+                <div class="text-warn small">Pre-Book (Full: &#8377;{{ "%.2f"|format(item.full_line_total) }} | Balance: &#8377;{{ "%.2f"|format(item.balance_due) }})</div>
+              {% endif %}
+            </td>
+            <td>{{ item.category }}</td>
+            <td><span class="cond-pill">{{ item.condition }}</span></td>
+            <td>&#8377;{{ "%.2f"|format(item.unit_price) }}</td>
+            <td>{{ item.quantity }}</td>
+            <td><strong>&#8377;{{ "%.2f"|format(item.line_total) }}</strong></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr>
+          <td colspan="5" class="text-right"><strong>Total Paid So Far</strong></td>
+          <td><strong class="price-big">&#8377;{{ "%.2f"|format(order.total_paid_so_far) }}</strong></td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+
+  <div class="confirm-actions">
+    <a href="{{ url_for('index') }}" class="btn btn-primary">Back to Storefront</a>
+    <a href="{{ url_for('buyer_orders') }}" class="btn btn-outline">View All My Orders</a>
+  </div>
+</div>
+{% endblock %}

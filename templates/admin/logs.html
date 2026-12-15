@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Email Notification Logs — HotWheels Admin{% endblock %}
+
+{% block content %}
+{% include "admin/_admin_nav.html" %}
+
+<section class="card">
+  <div class="section-head">
+    <h2>Email Notification Logs (Last 60)</h2>
+    <p class="muted small">
+      Sender Gmail: <code>{{ admin_gmail }}</code> &middot; Shows live Gmail SMTP deliveries (`sent`), failures, and offline logs (`logged_offline` when App Password is not set).
+    </p>
+  </div>
+  {% if email_logs %}
+    <div class="table-wrap mt-12">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Recipient</th>
+            <th>Subject</th>
+            <th>Status</th>
+            <th>Message Preview</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for log in email_logs %}
+            <tr>
+              <td class="muted small">{{ log.created_at }}</td>
+              <td><code>{{ log.recipient }}</code></td>
+              <td>
+                <strong>{{ log.subject }}</strong>
+                {% if log.attachment_name %}
+                  <div class="muted small">Attachment: {{ log.attachment_name }}</div>
+                {% endif %}
+                {% if log.error_message %}
+                  <div class="text-danger small">{{ log.error_message }}</div>
+                {% endif %}
+              </td>
+              <td><span class="cond-pill">{{ log.delivery_status }}</span></td>
+              <td class="muted small"><pre class="email-preview">{{ log.body }}</pre></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="empty-state mt-12">
+      <h3>No email logs yet</h3>
+      <p class="muted">Order alerts, approvals, rejections, and pre-booking reminders will appear here.</p>
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

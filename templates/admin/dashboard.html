@@ -1,0 +1,179 @@
+{% extends "base.html" %}
+{% block title %}Admin Dashboard — HotWheels Vault{% endblock %}
+
+{% block content %}
+{% include "admin/_admin_nav.html" %}
+
+<section class="stats-grid">
+  <a href="{{ url_for('admin_inventory') }}" class="stat-card stat-link">
+    <span class="stat-label">Active Castings</span>
+    <strong class="stat-val">{{ stats.total_products }}</strong>
+    <span class="stat-sub">{{ stats.total_units }} total units / slots</span>
+  </a>
+  <a href="{{ url_for('admin_inventory', availability='low') }}" class="stat-card stat-link">
+    <span class="stat-label">Low / Sold Out</span>
+    <strong class="stat-val text-warn">{{ stats.low_or_out }}</strong>
+    <span class="stat-sub">View filtered low stock &rarr;</span>
+  </a>
+  <a href="{{ url_for('admin_users') }}" class="stat-card stat-link">
+    <span class="stat-label">Registered Buyers</span>
+    <strong class="stat-val">{{ stats.total_users }}</strong>
+    <span class="stat-sub">Non-temp Gmail accounts &rarr;</span>
+  </a>
+  <a href="{{ url_for('admin_transactions') }}" class="stat-card stat-link">
+    <span class="stat-label">Orders / Revenue</span>
+    <strong class="stat-val">&#8377;{{ "%.2f"|format(stats.total_revenue) }}</strong>
+    <span class="stat-sub">{{ stats.total_orders }} orders ({{ stats.pending_orders }} pending) &rarr;</span>
+  </a>
+</section>
+
+<div class="admin-top-grid">
+  <!-- Minimal UPI & Gmail Sender Settings -->
+  <section class="card">
+    <h2>UPI &amp; Gmail Settings</h2>
+    <p class="muted small mb-12">
+      All store &amp; customer emails send from <code>{{ admin_gmail }}</code>.
+      Status:
+      {% if gmail_ready %}
+        <span class="avail-badge avail-high">Gmail Ready</span>
+      {% else %}
+        <span class="avail-badge avail-low">App Password Needed</span>
+      {% endif %}
+    </p>
+
+    <form method="post" action="{{ url_for('admin_update_upi') }}" class="stack-form">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <div class="field">
+        <label for="upi_id">Seller UPI ID *</label>
+        <input id="upi_id" type="text" name="upi_id" value="{{ settings.get('upi_id', '') }}" placeholder="yourname@okaxis" required class="input">
+      </div>
+      <div class="field">
+        <label for="payee_name">Payee / Store Name</label>
+        <input id="payee_name" type="text" name="payee_name" value="{{ settings.get('payee_name', '') }}" required class="input">
+      </div>
+      <div class="field">
+        <label for="store_note">Checkout Payment Note</label>
+        <input id="store_note" type="text" name="store_note" value="{{ settings.get('store_note', '') }}" class="input">
+      </div>
+      <div class="field">
+        <label for="smtp_pass">Gmail App Password (for {{ admin_gmail }})</label>
+        <input
+          id="smtp_pass"
+          type="password"
+          name="smtp_pass"
+          placeholder="{{ 'Saved (leave blank to keep)' if gmail_ready else 'Paste 16-char Google App Password' }}"
+          class="input"
+        >
+        <small class="hint">Generated from Google Account &rarr; Security &rarr; 2-Step Verification &rarr; App Passwords.</small>
+      </div>
+      <button type="submit" class="btn btn-primary btn-block">Save UPI &amp; Gmail Settings</button>
+    </form>
+
+    <form method="post" action="{{ url_for('admin_send_test_email') }}" class="mt-8">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-outline btn-sm btn-block">Send Test Email to {{ admin_gmail }}</button>
+    </form>
+  </section>
+
+  <!-- Add New Hot Wheels Car -->
+  <section class="card">
+    <h2>Add New Hot Wheels Car (Up to {{ max_images }} Photos &amp; {{ max_videos }} Videos)</h2>
+    <p class="muted small mb-12">List a ready-stock car or open a Pre-Booking drop with advance booking payment.</p>
+    <form method="post" action="{{ url_for('admin_add_product') }}" enctype="multipart/form-data" class="stack-form">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+
+      <div class="form-grid">
+        <div class="field">
+          <label for="car_name">Car Name *</label>
+          <input id="car_name" type="text" name="car_name" placeholder="e.g., BMW M3 E46 GTR" required class="input">
+        </div>
+        <div class="field">
+          <label for="category">Category *</label>
+          <select id="category" name="category" class="input" data-custom-toggle="custom-cat-wrap">
+            {% for cat in categories %}
+              <option value="{{ cat }}">{{ cat }}</option>
+            {% endfor %}
+            <option value="__custom__">+ Custom Category...</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="field hidden" id="custom-cat-wrap">
+        <label for="custom_category">Custom Category Name</label>
+        <input id="custom_category" type="text" name="custom_category" placeholder="e.g., Ferrari, Classics" class="input">
+      </div>
+
+      <div class="form-grid-3">
+        <div class="field">
+          <label for="condition">Condition *</label>
+          <select id="condition" name="condition" class="input" required>
+            {% for cond in conditions %}
+              <option value="{{ cond }}">{{ cond }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="price">Total Car Amount (&#8377;) *</label>
+          <input id="price" type="number" step="0.01" min="0" name="price" placeholder="499" required class="input">
+        </div>
+        <div class="field">
+          <label for="quantity">Total Number of Cars *</label>
+          <input id="quantity" type="number" min="0" name="quantity" placeholder="10" required class="input">
+        </div>
+      </div>
+
+      <div class="prebook-admin-toggle">
+        <label class="checkbox-label">
+          <input type="checkbox" name="is_prebook" value="1" id="is-prebook-checkbox">
+          <span>Enable Pre-Booking Mode (Customers pay advance now, balance when in stock)</span>
+        </label>
+        <div class="field hidden mt-8" id="prebook-advance-wrap">
+          <label for="prebook_advance_amount">Advance Booking Amount To Pay Now (&#8377;) *</label>
+          <input
+            id="prebook_advance_amount"
+            type="number"
+            step="0.01"
+            min="1"
+            name="prebook_advance_amount"
+            placeholder="e.g., 250 (must be less than Total Car Amount)"
+            class="input"
+          >
+        </div>
+      </div>
+
+      <div class="form-grid-3 mt-12">
+        <div class="field">
+          <label for="series">Series</label>
+          <input id="series" type="text" name="series" value="Mainline" class="input">
+        </div>
+        <div class="field">
+          <label for="year">Year</label>
+          <input id="year" type="number" min="1968" max="2030" name="year" value="2025" class="input">
+        </div>
+        <div class="field">
+          <label for="color">Color</label>
+          <input id="color" type="text" name="color" placeholder="Laguna Seca Blue" class="input">
+        </div>
+      </div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label for="product_images">Car Photos (Up to {{ max_images }}: PNG/JPG/WEBP)</label>
+          <input id="product_images" type="file" name="product_images" accept=".png,.jpg,.jpeg,.webp" multiple class="input file-input">
+        </div>
+        <div class="field">
+          <label for="product_videos">Car Videos (Up to {{ max_videos }}: MP4/WEBM/MOV)</label>
+          <input id="product_videos" type="file" name="product_videos" accept=".mp4,.webm,.mov" multiple class="input file-input">
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="description">Full Product Description</label>
+        <textarea id="description" name="description" rows="2" placeholder="Full collector description, card condition, Real Riders, blister status..." class="input"></textarea>
+      </div>
+
+      <button type="submit" class="btn btn-primary">Add Product to Store</button>
+    </form>
+  </section>
+</div>
+{% endblock %}

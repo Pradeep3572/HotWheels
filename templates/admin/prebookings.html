@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block title %}Pre-Booking Management — HotWheels Admin{% endblock %}
+
+{% block content %}
+{% include "admin/_admin_nav.html" %}
+
+<section class="card">
+  <div class="section-head">
+    <h2>Pre-Booking Management &amp; Balance Reminders ({{ prebook_products|length }})</h2>
+    <p class="muted small">
+      Mark a pre-booked car as <strong>In Stock</strong> to convert it from Pre-Order to regular In Stock (High / Limited / Low) on the storefront, and notify selected pre-book customers to pay their remaining balance.
+    </p>
+  </div>
+
+  {% if prebook_products %}
+    {% for pb in prebook_products %}
+      <div class="prebook-admin-card">
+        <div class="prebook-admin-head">
+          <div>
+            <a href="{{ url_for('product_detail', product_id=pb.id) }}" target="_blank" rel="noopener">
+              <strong>{{ pb.car_name }}</strong>
+            </a>
+            <span class="muted small">
+              &middot; Total: &#8377;{{ "%.2f"|format(pb.price) }} | Advance: &#8377;{{ "%.2f"|format(pb.prebook_advance_amount) }}
+              | Stock: {{ pb.quantity }} ({{ pb.availability.label }})
+            </span>
+          </div>
+          <div class="car-card-actions">
+            {% if pb.prebook_in_stock %}
+              <span class="avail-badge avail-{{ pb.availability.tier }}">Converted to In Stock ({{ pb.availability.label }})</span>
+            {% else %}
+              <span class="avail-badge avail-limited">Awaiting Arrival (Pre-Order)</span>
+            {% endif %}
+            <a href="{{ url_for('admin_edit_product', product_id=pb.id) }}" class="btn btn-outline btn-xs">Edit Car</a>
+          </div>
+        </div>
+
+        {% if pb.bookers %}
+          <form method="post" action="{{ url_for('admin_notify_prebook_customers', product_id=pb.id) }}">
+            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+            <div class="table-wrap mt-8">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Select</th>
+                    <th>Order</th>
+                    <th>Customer</th>
+                    <th>Qty</th>
+                    <th>Advance Paid</th>
+                    <th>Balance Due</th>
+                    <th>Balance Payment</th>
+                    <th>Reminder Sent</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for b in pb.bookers %}
+                    <tr>
+                      <td>
+                        <input type="checkbox" name="selected_order_item_ids" value="{{ b.order_item_id }}" checked>
+                      </td>
+                      <td><code>{{ b.order_code }}</code><div class="muted small">{{ b.order_status }}</div></td>
+                      <td>
+                        <strong>{{ b.buyer_name }}</strong>
+                        <div class="muted small">{{ b.buyer_email }}</div>
+                      </td>
+                      <td>{{ b.quantity }}</td>
+                      <td>&#8377;{{ "%.2f"|format(b.advance_paid) }}</td>
+                      <td><strong>&#8377;{{ "%.2f"|format(b.balance_due) }}</strong></td>
+                      <td>
+                        {% if b.balance_status %}
+                          <span class="status-badge status-{{ b.balance_status|lower|replace(' ', '-') }}">{{ b.balance_status }}</span>
+                          <div class="muted small">&#8377;{{ "%.2f"|format(b.balance_paid or 0) }} &middot; <code>{{ b.balance_transaction_ref }}</code></div>
+                        {% else %}
+                          <span class="muted small">Not paid yet</span>
+                        {% endif %}
+                      </td>
+                      <td class="muted small">{{ b.balance_reminder_sent_at or 'Not sent yet' }}</td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+            <div class="prebook-notify-bar mt-8">
+              <div class="car-card-actions">
+                <label class="checkbox-label">
+                  <input type="checkbox" name="mark_in_stock" value="1" {% if not pb.prebook_in_stock %}checked{% endif %}>
+                  <span>Mark "{{ pb.car_name }}" as In Stock (switches storefront to High/Limited/Low)</span>
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  name="in_stock_quantity"
+                  value="{{ pb.quantity }}"
+                  class="input input-xs-qty"
+                  title="In-stock quantity for storefront"
+                >
+              </div>
+              <button type="submit" class="btn btn-primary btn-sm">Email Selected Customers for Balance Payment</button>
+            </div>
+          </form>
+        {% else %}
+          <p class="muted small mt-8">No pre-bookings placed for this car yet.</p>
+        {% endif %}
+      </div>
+    {% endfor %}
+  {% else %}
+    <div class="empty-state mt-12">
+      <h3>No pre-booking cars yet</h3>
+      <p class="muted">Create a Pre-Booking listing on the Dashboard &amp; Add Car page.</p>
+      <a href="{{ url_for('admin_dashboard') }}" class="btn btn-primary">Go to Add Car</a>
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

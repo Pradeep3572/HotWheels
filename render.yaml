@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: hotwheels-vault
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --workers 2 --threads 4
+    envVars:
+      - key: HOTWHEELS_SECRET_KEY
+        generateValue: true
+      - key: HOTWHEELS_ADMIN_ID
+        value: admin
+      - key: HOTWHEELS_ADMIN_PASS
+        sync: false
+      - key: HOTWHEELS_UPI_ID
+        value: 8197370851@ybl
+      - key: HOTWHEELS_GMAIL_APP_PASSWORD
+        sync: false

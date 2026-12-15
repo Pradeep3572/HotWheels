@@ -1,0 +1,31 @@
+<div class="page-head">
+  <div>
+    <span class="eyebrow">SELLER CONTROL CENTER</span>
+    <h1>HotWheels Admin Panel</h1>
+  </div>
+  <a href="{{ url_for('index') }}" target="_blank" rel="noopener" class="btn btn-outline">Preview Storefront &#8599;</a>
+</div>
+
+<nav class="admin-subnav" aria-label="Admin sections">
+  <a href="{{ url_for('admin_dashboard') }}" class="subnav-link {% if request.endpoint == 'admin_dashboard' %}active{% endif %}">
+    Dashboard &amp; Add Car
+  </a>
+  <a href="{{ url_for('admin_transactions') }}" class="subnav-link {% if request.endpoint == 'admin_transactions' %}active{% endif %}">
+    Transactions
+    {% if stats.pending_orders %}
+      <span class="badge-count">{{ stats.pending_orders }}</span>
+    {% endif %}
+  </a>
+  <a href="{{ url_for('admin_prebookings') }}" class="subnav-link {% if request.endpoint == 'admin_prebookings' %}active{% endif %}">
+    Pre-Booking ({{ stats.prebook_count }})
+  </a>
+  <a href="{{ url_for('admin_inventory') }}" class="subnav-link {% if request.endpoint in ('admin_inventory', 'admin_edit_product') %}active{% endif %}">
+    Inventory ({{ stats.total_products }})
+  </a>
+  <a href="{{ url_for('admin_users') }}" class="subnav-link {% if request.endpoint == 'admin_users' %}active{% endif %}">
+    Registered Users ({{ stats.total_users }})
+  </a>
+  <a href="{{ url_for('admin_logs') }}" class="subnav-link {% if request.endpoint == 'admin_logs' %}active{% endif %}">
+    Email Logs
+  </a>
+</nav>

@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Registered Users — HotWheels Admin{% endblock %}
+
+{% block content %}
+{% include "admin/_admin_nav.html" %}
+
+<section class="card">
+  <div class="section-head">
+    <h2>Registered Users ({{ users|length }})</h2>
+    <p class="muted small">All non-temporary Gmail buyers registered in the store.</p>
+  </div>
+  {% if users %}
+    <div class="table-wrap mt-12">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Name</th>
+            <th>Gmail Address</th>
+            <th>Orders</th>
+            <th>Total Spent</th>
+            <th>Registered At</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for u in users %}
+            <tr>
+              <td>#{{ u.id }}</td>
+              <td><strong>{{ u.name }}</strong></td>
+              <td><code>{{ u.email }}</code></td>
+              <td>{{ u.order_count }}</td>
+              <td><strong>&#8377;{{ "%.2f"|format(u.total_spent) }}</strong></td>
+              <td class="muted small">{{ u.created_at }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="empty-state mt-12">
+      <h3>No registered buyers yet</h3>
+      <p class="muted">Buyers will appear here once they sign in or register with a Gmail account.</p>
+    </div>
+  {% endif %}
+</section>
+{% endblock %}
