@@ -20,24 +20,24 @@
     <strong class="stat-val">{{ stats.total_users }}</strong>
     <span class="stat-sub">Non-temp Gmail accounts &rarr;</span>
   </a>
-  <a href="{{ url_for('admin_transactions') }}" class="stat-card stat-link">
-    <span class="stat-label">Orders / Revenue</span>
+  <a href="{{ url_for('admin_revenue') }}" class="stat-card stat-link">
+    <span class="stat-label">Total Revenue</span>
     <strong class="stat-val">&#8377;{{ "%.2f"|format(stats.total_revenue) }}</strong>
     <span class="stat-sub">{{ stats.total_orders }} orders ({{ stats.pending_orders }} pending) &rarr;</span>
   </a>
 </section>
 
 <div class="admin-top-grid">
-  <!-- Minimal UPI & Gmail Sender Settings -->
+  <!-- Minimal UPI & Resend Email Settings -->
   <section class="card">
-    <h2>UPI &amp; Gmail Settings</h2>
+    <h2>UPI &amp; Resend Email Settings</h2>
     <p class="muted small mb-12">
-      All store &amp; customer emails send from <code>{{ admin_gmail }}</code>.
-      Status:
-      {% if gmail_ready %}
-        <span class="avail-badge avail-high">Gmail Ready</span>
+      Sender: <code>{{ resend_from }}</code> &middot; Reply-To: <code>{{ admin_gmail }}</code>
+      <br>Status:
+      {% if resend_ready %}
+        <span class="avail-badge avail-high">Resend Ready</span>
       {% else %}
-        <span class="avail-badge avail-low">App Password Needed</span>
+        <span class="avail-badge avail-low">API Key Needed</span>
       {% endif %}
     </p>
 
@@ -56,22 +56,33 @@
         <input id="store_note" type="text" name="store_note" value="{{ settings.get('store_note', '') }}" class="input">
       </div>
       <div class="field">
-        <label for="smtp_pass">Gmail App Password (for {{ admin_gmail }})</label>
+        <label for="admin_notify_email">Admin Alert &amp; Reply-To Gmail</label>
+        <input id="admin_notify_email" type="email" name="admin_notify_email" value="{{ admin_gmail }}" required class="input">
+      </div>
+      <div class="field">
+        <label for="resend_from_email">Resend From Email</label>
+        <input id="resend_from_email" type="email" name="resend_from_email" value="{{ resend_from }}" required class="input">
+        <small class="hint">Use <code>onboarding@resend.dev</code> unless you verify your own custom domain in Resend.</small>
+      </div>
+      <div class="field">
+        <label for="resend_api_key">Resend API Key</label>
         <input
-          id="smtp_pass"
+          id="resend_api_key"
           type="password"
-          name="smtp_pass"
-          placeholder="{{ 'Saved (leave blank to keep)' if gmail_ready else 'Paste 16-char Google App Password' }}"
+          name="resend_api_key"
+          placeholder="{{ 'Saved (leave blank to keep)' if resend_ready else 'Paste re_... API key' }}"
           class="input"
         >
-        <small class="hint">Generated from Google Account &rarr; Security &rarr; 2-Step Verification &rarr; App Passwords.</small>
       </div>
-      <button type="submit" class="btn btn-primary btn-block">Save UPI &amp; Gmail Settings</button>
+      <button type="submit" class="btn btn-primary btn-block">Save UPI &amp; Resend Settings</button>
     </form>
 
-    <form method="post" action="{{ url_for('admin_send_test_email') }}" class="mt-8">
+    <form method="post" action="{{ url_for('admin_send_test_email') }}" class="mt-8 stack-form">
       <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-      <button type="submit" class="btn btn-outline btn-sm btn-block">Send Test Email to {{ admin_gmail }}</button>
+      <div class="decision-form">
+        <input type="email" name="test_recipient" value="{{ admin_gmail }}" placeholder="Test recipient email" class="input input-xs-wide">
+        <button type="submit" class="btn btn-outline btn-sm">Send Test Email</button>
+      </div>
     </form>
   </section>
 

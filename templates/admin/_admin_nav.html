@@ -22,6 +22,9 @@
   <a href="{{ url_for('admin_inventory') }}" class="subnav-link {% if request.endpoint in ('admin_inventory', 'admin_edit_product') %}active{% endif %}">
     Inventory ({{ stats.total_products }})
   </a>
+  <a href="{{ url_for('admin_revenue') }}" class="subnav-link {% if request.endpoint == 'admin_revenue' %}active{% endif %}">
+    Revenue
+  </a>
   <a href="{{ url_for('admin_users') }}" class="subnav-link {% if request.endpoint == 'admin_users' %}active{% endif %}">
     Registered Users ({{ stats.total_users }})
   </a>

@@ -3,6 +3,7 @@ import os
 import re
 import tempfile
 import unittest
+from unittest.mock import MagicMock, patch
 
 from app import create_app
 from db import get_availability, get_connection
@@ -535,7 +536,7 @@ class HotWheelsEcommerceTests(unittest.TestCase):
         # Dashboard should NOT cram inventory or email log tables onto /admin
         self.assertNotIn(b"Email Notification Logs (Last 60)", dash.data)
 
-        # Save UPI + Gmail App Password with spaces -> spaces stripped cleanly
+        # Save UPI + Resend API settings
         csrf = self._extract_csrf(dash.data)
         save_res = admin_c.post(
             "/admin/settings/upi",
@@ -544,16 +545,18 @@ class HotWheelsEcommerceTests(unittest.TestCase):
                 "upi_id": "pradeep@okaxis",
                 "payee_name": "Pradeep HotWheels",
                 "store_note": "Pay exact amount",
-                "smtp_pass": "abcd efgh ijkl mnop",
+                "admin_notify_email": "pradeeprdhoni@gmail.com",
+                "resend_from_email": "onboarding@resend.dev",
+                "resend_api_key": "re_test_dummy_key_123",
             },
             follow_redirects=True,
         )
         self.assertEqual(save_res.status_code, 200)
-        self.assertIn(b"Gmail Ready", save_res.data)
+        self.assertIn(b"Resend Ready", save_res.data)
         conn = get_connection(self.db_path)
         try:
-            pw = conn.execute("SELECT value FROM settings WHERE key = 'smtp_pass'").fetchone()["value"]
-            self.assertEqual(pw, "abcdefghijklmnop")
+            key_val = conn.execute("SELECT value FROM settings WHERE key = 'resend_api_key'").fetchone()["value"]
+            self.assertEqual(key_val, "re_test_dummy_key_123")
         finally:
             conn.close()
 
@@ -562,6 +565,7 @@ class HotWheelsEcommerceTests(unittest.TestCase):
             "/admin/transactions",
             "/admin/prebookings",
             "/admin/inventory",
+            "/admin/revenue",
             "/admin/users",
             "/admin/logs",
         ):
@@ -899,6 +903,86 @@ class HotWheelsEcommerceTests(unittest.TestCase):
         final_orders = buyer_c.get("/orders")
         self.assertIn(b"Balance Payment Verified", final_orders.data)
         self.assertIn(b"1000.00 paid", final_orders.data)
+
+        # Verify total revenue on Admin Dashboard & Revenue page includes both 800 advance + 200 balance = 1000.00
+        dash_after = admin_c.get("/admin")
+        self.assertIn(b"1000.00", dash_after.data)
+        rev_page = admin_c.get("/admin/revenue")
+        self.assertIn(b"1000.00", rev_page.data)
+        self.assertIn(b"800.00", rev_page.data)
+        self.assertIn(b"200.00", rev_page.data)
+
+    def test_resend_dispatch_and_monthly_revenue_filtering(self):
+        admin_c = self.app.test_client()
+        dash = self._login_admin(admin_c)
+        admin_c.post(
+            "/admin/settings/upi",
+            data={
+                "_csrf_token": self._extract_csrf(dash.data),
+                "upi_id": "8197370851@ybl",
+                "payee_name": "HotWheels Vault",
+                "store_note": "Pay exact",
+                "admin_notify_email": "pradeeprdhoni@gmail.com",
+                "resend_from_email": "onboarding@resend.dev",
+                "resend_api_key": "re_test_key_mock",
+            },
+        )
+
+        # Verify Resend API call sends from onboarding@resend.dev with reply_to=pradeeprdhoni@gmail.com
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        with patch("mailer.requests.post", return_value=mock_resp) as mock_post:
+            dash2 = admin_c.get("/admin")
+            test_res = admin_c.post(
+                "/admin/settings/test-email",
+                data={
+                    "_csrf_token": self._extract_csrf(dash2.data),
+                    "test_recipient": "pradeer2004@gmail.com",
+                },
+                follow_redirects=True,
+            )
+            self.assertEqual(test_res.status_code, 200)
+            self.assertIn(b"Test email sent via Resend", test_res.data)
+            self.assertTrue(mock_post.called)
+            sent_json = mock_post.call_args.kwargs["json"]
+            self.assertEqual(sent_json["from"], "HotWheels Vault <onboarding@resend.dev>")
+            self.assertEqual(sent_json["reply_to"], "pradeeprdhoni@gmail.com")
+            self.assertEqual(sent_json["to"], ["pradeer2004@gmail.com"])
+
+        # Seed a buyer + pre-book order across two months: 200 advance in 2026-11, 800 balance in 2026-12
+        conn = get_connection(self.db_path)
+        try:
+            conn.execute(
+                "INSERT INTO users (name, email, canonical_email, password_hash, created_at) VALUES (?, ?, ?, ?, ?)",
+                ("Month Buyer", "month.buyer@gmail.com", "monthbuyer@gmail.com", "hash", "2026-11-05 10:00:00 UTC"),
+            )
+            uid = conn.execute("SELECT id FROM users WHERE email = 'month.buyer@gmail.com'").fetchone()["id"]
+            conn.execute(
+                """
+                INSERT INTO orders (
+                    order_code, user_id, idempotency_key, order_type, total_amount,
+                    shipping_name, shipping_phone, shipping_address, upi_id_used,
+                    transaction_ref, payment_app, receipt_filename, status,
+                    balance_paid, balance_transaction_ref, balance_status, balance_paid_at, created_at
+                ) VALUES (?, ?, ?, 'prebook', 200.0, 'Month Buyer', '9999900000', 'Address 1', '8197370851@ybl',
+                          'UTR200NOV', 'GPay', 'r.png', 'Approved',
+                          800.0, 'UTR800DEC', 'Approved', '2026-12-10 12:00:00 UTC', '2026-11-15 09:00:00 UTC')
+                """,
+                ("HW-MONTH01", uid, "idem-month-01"),
+            )
+        finally:
+            conn.close()
+
+        rev_all = admin_c.get("/admin/revenue?month=all")
+        self.assertIn(b"1000.00", rev_all.data)
+
+        rev_nov = admin_c.get("/admin/revenue?month=2026-11")
+        self.assertIn(b"200.00", rev_nov.data)
+        self.assertNotIn(b"UTR800DEC", rev_nov.data)
+
+        rev_dec = admin_c.get("/admin/revenue?month=2026-12")
+        self.assertIn(b"800.00", rev_dec.data)
+        self.assertNotIn(b"UTR200NOV", rev_dec.data)
 
 
 if __name__ == "__main__":

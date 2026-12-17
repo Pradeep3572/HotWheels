@@ -14,5 +14,9 @@ services:
         sync: false
       - key: HOTWHEELS_UPI_ID
         value: 8197370851@ybl
-      - key: HOTWHEELS_GMAIL_APP_PASSWORD
+      - key: RESEND_API_KEY
         sync: false
+      - key: RESEND_FROM_EMAIL
+        value: onboarding@resend.dev
+      - key: ADMIN_NOTIFY_EMAIL
+        value: pradeeprdhoni@gmail.com

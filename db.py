@@ -238,18 +238,16 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
                 (admin_id, generate_password_hash(admin_pass), "Hot Wheels Vault Admin", now),
             )
 
-        # Seed default store settings (UPI + Gmail SMTP pre-configured for pradeeprdhoni@gmail.com)
+        # Seed default store settings (UPI + Resend Email)
         admin_gmail = os.environ.get("ADMIN_NOTIFY_EMAIL", "pradeeprdhoni@gmail.com").strip()
+        resend_from = os.environ.get("RESEND_FROM_EMAIL", "onboarding@resend.dev").strip()
         default_settings = {
             "upi_id": os.environ.get("HOTWHEELS_UPI_ID", "hotwheelsvault@okaxis"),
             "payee_name": os.environ.get("HOTWHEELS_PAYEE_NAME", "HotWheels Diecast Vault"),
             "store_note": "Pay exact order total via any UPI app and upload your UTR & payment screenshot below.",
             "admin_notify_email": admin_gmail,
-            "smtp_host": os.environ.get("SMTP_HOST", "smtp.gmail.com"),
-            "smtp_port": os.environ.get("SMTP_PORT", "587"),
-            "smtp_user": os.environ.get("SMTP_USER", admin_gmail),
-            "smtp_pass": os.environ.get("HOTWHEELS_GMAIL_APP_PASSWORD", os.environ.get("SMTP_PASS", "")),
-            "smtp_from": os.environ.get("SMTP_FROM", admin_gmail),
+            "resend_api_key": os.environ.get("RESEND_API_KEY", ""),
+            "resend_from_email": resend_from,
         }
         for key, value in default_settings.items():
             conn.execute(
@@ -257,20 +255,9 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
                 (key, value),
             )
 
-        # Ensure Gmail sender/alert address is set to pradeeprdhoni@gmail.com & smtp.gmail.com
+        # Migrate legacy empty/placeholder admin_notify_email once without overwriting user choice
         conn.execute(
-            "INSERT OR REPLACE INTO settings (key, value) VALUES ('admin_notify_email', ?)",
-            (admin_gmail,),
-        )
-        conn.execute(
-            "INSERT OR REPLACE INTO settings (key, value) VALUES ('smtp_host', 'smtp.gmail.com')",
-        )
-        conn.execute(
-            "INSERT OR REPLACE INTO settings (key, value) VALUES ('smtp_user', ?)",
-            (admin_gmail,),
-        )
-        conn.execute(
-            "INSERT OR REPLACE INTO settings (key, value) VALUES ('smtp_from', ?)",
+            "UPDATE settings SET value = ? WHERE key = 'admin_notify_email' AND value IN ('', 'admin@hotwheelsvault.local')",
             (admin_gmail,),
         )
 

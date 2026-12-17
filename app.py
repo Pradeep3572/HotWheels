@@ -38,6 +38,7 @@ from db import (
 )
 from mailer import (
     DEFAULT_ADMIN_GMAIL,
+    DEFAULT_RESEND_FROM,
     notify_admin_new_order,
     send_and_log_email,
     send_buyer_approval_email,
@@ -1170,9 +1171,10 @@ def create_app(test_config: dict | None = None) -> Flask:
         )
 
         buyer_row = db.execute("SELECT name, email FROM users WHERE id = ?", (user_id,)).fetchone()
+        admin_alert_email = get_settings(db).get("admin_notify_email", "").strip() or DEFAULT_ADMIN_GMAIL
         send_and_log_email(
             db,
-            recipient=DEFAULT_ADMIN_GMAIL,
+            recipient=admin_alert_email,
             subject=f"[HotWheels Vault] Pre-Book Balance Payment Received - {order['order_code']}",
             body=(
                 f"Customer {buyer_row['name']} ({buyer_row['email']}) submitted the remaining balance for pre-book order {order['order_code']}.\n\n"
@@ -1332,10 +1334,13 @@ def create_app(test_config: dict | None = None) -> Flask:
         low_or_out = sum(1 for p in prods if int(p["quantity"]) <= 3)
         prebook_cnt = sum(1 for p in prods if int(p["is_prebook"]) == 1)
         total_users = db.execute("SELECT COUNT(*) AS c FROM users").fetchone()["c"]
-        orders = db.execute("SELECT status, total_amount FROM orders").fetchall()
+        orders = db.execute(
+            "SELECT status, total_amount, balance_paid, balance_status FROM orders"
+        ).fetchall()
         pending_orders = sum(1 for o in orders if o["status"] == "Pending Verification")
         total_revenue = sum(
             float(o["total_amount"])
+            + (float(o["balance_paid"] or 0) if o["balance_status"] != "Rejected" else 0.0)
             for o in orders
             if o["status"] not in ("Cancelled", "Rejected")
         )
@@ -1362,15 +1367,16 @@ def create_app(test_config: dict | None = None) -> Flask:
     def admin_dashboard():
         db = get_db()
         settings = get_settings(db)
-        gmail_ready = bool(
-            (settings.get("smtp_pass") or os.environ.get("HOTWHEELS_GMAIL_APP_PASSWORD") or os.environ.get("SMTP_PASS") or "").strip()
+        resend_ready = bool(
+            (settings.get("resend_api_key") or os.environ.get("RESEND_API_KEY") or "").strip()
         )
         return render_template(
             "admin/dashboard.html",
             stats=_admin_stats(db),
             settings=settings,
-            admin_gmail=DEFAULT_ADMIN_GMAIL,
-            gmail_ready=gmail_ready,
+            admin_gmail=settings.get("admin_notify_email") or DEFAULT_ADMIN_GMAIL,
+            resend_from=settings.get("resend_from_email") or DEFAULT_RESEND_FROM,
+            resend_ready=resend_ready,
             categories=_all_categories(db),
             conditions=CAR_CONDITIONS,
             max_images=MAX_PRODUCT_IMAGES,
@@ -1513,6 +1519,115 @@ def create_app(test_config: dict | None = None) -> Flask:
             has_active_filter=has_active_filter,
         )
 
+    @app.route("/admin/revenue")
+    @admin_required
+    def admin_revenue():
+        db = get_db()
+        selected_month = request.args.get("month", "all").strip()
+        rows = db.execute(
+            """
+            SELECT o.*, u.name AS buyer_name, u.email AS buyer_email
+            FROM orders o
+            JOIN users u ON u.id = o.user_id
+            WHERE o.status NOT IN ('Cancelled', 'Rejected')
+            ORDER BY o.id DESC
+            """
+        ).fetchall()
+
+        ledger = []
+        monthly_map: dict[str, dict] = {}
+
+        def _ensure_month(ym: str) -> dict:
+            if ym not in monthly_map:
+                monthly_map[ym] = {
+                    "month": ym,
+                    "standard_total": 0.0,
+                    "advance_total": 0.0,
+                    "balance_total": 0.0,
+                    "total": 0.0,
+                    "payments_count": 0,
+                }
+            return monthly_map[ym]
+
+        for row in rows:
+            init_month = (row["created_at"] or "")[:7] or "Unknown"
+            init_amt = round(float(row["total_amount"]), 2)
+            is_pb = row["order_type"] in ("prebook", "mixed")
+            kind = "Pre-Book Advance" if is_pb else "Standard Order"
+
+            m_entry = _ensure_month(init_month)
+            if is_pb:
+                m_entry["advance_total"] = round(m_entry["advance_total"] + init_amt, 2)
+            else:
+                m_entry["standard_total"] = round(m_entry["standard_total"] + init_amt, 2)
+            m_entry["total"] = round(m_entry["total"] + init_amt, 2)
+            m_entry["payments_count"] += 1
+
+            ledger.append(
+                {
+                    "month": init_month,
+                    "paid_at": row["created_at"],
+                    "order_code": row["order_code"],
+                    "buyer_name": row["buyer_name"],
+                    "buyer_email": row["buyer_email"],
+                    "payment_kind": kind,
+                    "utr": row["transaction_ref"],
+                    "status": row["status"],
+                    "amount": init_amt,
+                }
+            )
+
+            bal_amt = round(float(row["balance_paid"] or 0), 2)
+            if bal_amt > 0 and row["balance_status"] != "Rejected":
+                bal_month = (row["balance_paid_at"] or row["created_at"] or "")[:7] or init_month
+                b_entry = _ensure_month(bal_month)
+                b_entry["balance_total"] = round(b_entry["balance_total"] + bal_amt, 2)
+                b_entry["total"] = round(b_entry["total"] + bal_amt, 2)
+                b_entry["payments_count"] += 1
+
+                ledger.append(
+                    {
+                        "month": bal_month,
+                        "paid_at": row["balance_paid_at"] or row["created_at"],
+                        "order_code": row["order_code"],
+                        "buyer_name": row["buyer_name"],
+                        "buyer_email": row["buyer_email"],
+                        "payment_kind": "Pre-Book Balance",
+                        "utr": row["balance_transaction_ref"],
+                        "status": row["balance_status"] or "Submitted",
+                        "amount": bal_amt,
+                    }
+                )
+
+        available_months = sorted(monthly_map.keys(), reverse=True)
+        monthly_summary = [monthly_map[m] for m in available_months]
+
+        if selected_month and selected_month != "all":
+            filtered_ledger = [e for e in ledger if e["month"] == selected_month]
+        else:
+            selected_month = "all"
+            filtered_ledger = ledger
+
+        filtered_ledger.sort(key=lambda x: x["paid_at"], reverse=True)
+
+        summary = {
+            "total": round(sum(e["amount"] for e in filtered_ledger), 2),
+            "standard": round(sum(e["amount"] for e in filtered_ledger if e["payment_kind"] == "Standard Order"), 2),
+            "advance": round(sum(e["amount"] for e in filtered_ledger if e["payment_kind"] == "Pre-Book Advance"), 2),
+            "balance": round(sum(e["amount"] for e in filtered_ledger if e["payment_kind"] == "Pre-Book Balance"), 2),
+            "count": len(filtered_ledger),
+        }
+
+        return render_template(
+            "admin/revenue.html",
+            stats=_admin_stats(db),
+            selected_month=selected_month,
+            available_months=available_months,
+            monthly_summary=monthly_summary,
+            ledger=filtered_ledger,
+            summary=summary,
+        )
+
     @app.route("/admin/users")
     @admin_required
     def admin_users():
@@ -1523,7 +1638,11 @@ def create_app(test_config: dict | None = None) -> Flask:
                 """
                 SELECT u.id, u.name, u.email, u.created_at,
                        COUNT(o.id) AS order_count,
-                       COALESCE(SUM(CASE WHEN o.status NOT IN ('Cancelled', 'Rejected') THEN o.total_amount ELSE 0 END), 0) AS total_spent
+                       COALESCE(SUM(
+                           CASE WHEN o.status NOT IN ('Cancelled', 'Rejected')
+                           THEN o.total_amount + (CASE WHEN o.balance_status != 'Rejected' THEN COALESCE(o.balance_paid, 0) ELSE 0 END)
+                           ELSE 0 END
+                       ), 0) AS total_spent
                 FROM users u
                 LEFT JOIN orders o ON o.user_id = u.id
                 GROUP BY u.id
@@ -1541,6 +1660,7 @@ def create_app(test_config: dict | None = None) -> Flask:
     @admin_required
     def admin_logs():
         db = get_db()
+        settings = get_settings(db)
         email_logs = [
             dict(e)
             for e in db.execute(
@@ -1551,7 +1671,8 @@ def create_app(test_config: dict | None = None) -> Flask:
             "admin/logs.html",
             stats=_admin_stats(db),
             email_logs=email_logs,
-            admin_gmail=DEFAULT_ADMIN_GMAIL,
+            admin_gmail=settings.get("admin_notify_email") or DEFAULT_ADMIN_GMAIL,
+            resend_from=settings.get("resend_from_email") or DEFAULT_RESEND_FROM,
         )
 
     @app.route("/admin/settings/upi", methods=["POST"])
@@ -1561,7 +1682,9 @@ def create_app(test_config: dict | None = None) -> Flask:
         upi_id = request.form.get("upi_id", "").strip()
         payee_name = request.form.get("payee_name", "").strip()
         store_note = request.form.get("store_note", "").strip()
-        smtp_pass = request.form.get("smtp_pass", "")
+        admin_notify_email = request.form.get("admin_notify_email", "").strip() or DEFAULT_ADMIN_GMAIL
+        resend_from_email = request.form.get("resend_from_email", "").strip() or DEFAULT_RESEND_FROM
+        resend_api_key = request.form.get("resend_api_key", "").strip()
 
         if "@" not in upi_id or len(upi_id) < 5:
             flash("Please enter a valid UPI ID (example: yourname@okaxis).", "danger")
@@ -1573,42 +1696,45 @@ def create_app(test_config: dict | None = None) -> Flask:
             "upi_id": upi_id,
             "payee_name": payee_name,
             "store_note": store_note,
-            "admin_notify_email": DEFAULT_ADMIN_GMAIL,
-            "smtp_host": "smtp.gmail.com",
-            "smtp_port": "587",
-            "smtp_user": DEFAULT_ADMIN_GMAIL,
-            "smtp_from": DEFAULT_ADMIN_GMAIL,
+            "admin_notify_email": admin_notify_email,
+            "resend_from_email": resend_from_email,
         }
-        if smtp_pass.strip():
-            updates["smtp_pass"] = smtp_pass.replace(" ", "").strip()
+        if resend_api_key:
+            updates["resend_api_key"] = resend_api_key
 
         for k, v in updates.items():
             db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, v))
 
-        flash(f"Saved UPI ID ({upi_id}) & Gmail sender settings ({DEFAULT_ADMIN_GMAIL}).", "success")
+        flash(f"Saved UPI ID ({upi_id}) & Resend settings (From: {resend_from_email}).", "success")
         return redirect(url_for("admin_dashboard"))
 
     @app.route("/admin/settings/test-email", methods=["POST"])
     @admin_required
     def admin_send_test_email():
         db = get_db()
+        settings = get_settings(db)
+        target_email = (
+            request.form.get("test_recipient", "").strip()
+            or settings.get("admin_notify_email", "").strip()
+            or DEFAULT_ADMIN_GMAIL
+        )
+        res_sender = settings.get("resend_from_email") or DEFAULT_RESEND_FROM
         res = send_and_log_email(
             db,
-            recipient=DEFAULT_ADMIN_GMAIL,
-            subject="[HotWheels Vault] Test Email from Admin Panel",
+            recipient=target_email,
+            subject="[HotWheels Vault] Test Email via Resend",
             body=(
-                f"This is a test email from HotWheels Vault ({DEFAULT_ADMIN_GMAIL}).\n"
-                "If you received this in your inbox, live Gmail notifications for order approvals, "
-                "rejections, payment alerts, and pre-booking reminders are working!"
+                f"This is a test email from HotWheels Vault sent via Resend ({res_sender}).\n"
+                f"Reply-To is set to {settings.get('admin_notify_email') or DEFAULT_ADMIN_GMAIL}."
             ),
         )
         if res["status"] == "sent":
-            flash(f"Test email sent successfully via Gmail to {DEFAULT_ADMIN_GMAIL}!", "success")
+            flash(f"Test email sent via Resend ({res_sender}) to {target_email}!", "success")
         elif res["status"] == "failed":
-            flash(f"Gmail SMTP error: {res['error']}. Check Email Logs for details.", "danger")
+            flash(f"Resend API error: {res['error']} (Check Email Logs).", "danger")
         else:
             flash(
-                f"Test email logged offline because Gmail App Password for {DEFAULT_ADMIN_GMAIL} is not saved yet.",
+                "Test email logged offline because Resend API Key is not configured yet.",
                 "warning",
             )
         return redirect(url_for("admin_dashboard"))

@@ -1,15 +1,102 @@
-"""Gmail SMTP email dispatcher (from pradeeprdhoni@gmail.com) with SQLite email_logs."""
+"""Resend email dispatcher with SQLite email_logs audit trail."""
 
-import mimetypes
+import base64
+import html
 import os
-import smtplib
 import sqlite3
-import ssl
-from email.message import EmailMessage
+
+import requests
 
 from db import get_settings, utc_now_iso
 
 DEFAULT_ADMIN_GMAIL = "pradeeprdhoni@gmail.com"
+DEFAULT_RESEND_FROM = "onboarding@resend.dev"
+
+
+def _plain_to_html(body: str) -> str:
+    escaped = html.escape(body)
+    paragraphs = [
+        "<p>" + block.replace("\n", "<br>") + "</p>"
+        for block in escaped.split("\n\n")
+        if block.strip()
+    ]
+    return (
+        '<div style="font-family:Arial,sans-serif;line-height:1.5;color:#0f172a;">'
+        + "".join(paragraphs)
+        + "</div>"
+    )
+
+
+def _send_via_resend(
+    api_key: str,
+    from_header: str,
+    recipient: str,
+    reply_to: str,
+    subject: str,
+    body: str,
+    attachment_path: str | None = None,
+) -> tuple[bool, str]:
+    """Dispatch email via `resend` SDK if installed, or Resend REST API via requests."""
+    html_body = _plain_to_html(body)
+    attachments_rest: list[dict] = []
+    attachments_sdk: list[dict] = []
+
+    if attachment_path and os.path.isfile(attachment_path):
+        with open(attachment_path, "rb") as f:
+            raw = f.read()
+        fname = os.path.basename(attachment_path)
+        b64 = base64.b64encode(raw).decode("ascii")
+        attachments_rest.append({"filename": fname, "content": b64})
+        attachments_sdk.append({"filename": fname, "content": list(raw)})
+
+    try:
+        import resend  # type: ignore
+
+        resend.api_key = api_key
+        params: dict = {
+            "from": from_header,
+            "to": [recipient],
+            "reply_to": reply_to,
+            "subject": subject,
+            "html": html_body,
+            "text": body,
+        }
+        if attachments_sdk:
+            params["attachments"] = attachments_sdk
+        resend.Emails.send(params)
+        return True, ""
+    except ModuleNotFoundError:
+        pass
+    except Exception as exc:
+        return False, str(exc)[:300]
+
+    # Direct HTTPS REST call to Resend API (zero-dependency fallback when resend SDK isn't installed)
+    payload: dict = {
+        "from": from_header,
+        "to": [recipient],
+        "reply_to": reply_to,
+        "subject": subject,
+        "html": html_body,
+        "text": body,
+    }
+    if attachments_rest:
+        payload["attachments"] = attachments_rest
+
+    try:
+        resp = requests.post(
+            "https://api.resend.com/emails",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json=payload,
+            timeout=12,
+        )
+        if 200 <= resp.status_code < 300:
+            return True, ""
+        return False, f"Resend HTTP {resp.status_code}: {resp.text[:250]}"
+    except Exception as exc:
+        return False, str(exc)[:300]
 
 
 def send_and_log_email(
@@ -20,8 +107,8 @@ def send_and_log_email(
     attachment_path: str | None = None,
 ) -> dict:
     """
-    Send an email via Gmail SMTP from `pradeeprdhoni@gmail.com` when the Gmail App
-    Password is configured, and always record the dispatch in `email_logs`.
+    Send an email via Resend API when RESEND_API_KEY is configured,
+    and always record the dispatch in `email_logs`.
     """
     settings = get_settings(conn)
     admin_gmail = (
@@ -29,67 +116,38 @@ def send_and_log_email(
         or os.environ.get("ADMIN_NOTIFY_EMAIL", DEFAULT_ADMIN_GMAIL).strip()
         or DEFAULT_ADMIN_GMAIL
     )
-    smtp_host = settings.get("smtp_host", "").strip() or os.environ.get("SMTP_HOST", "smtp.gmail.com").strip()
-    smtp_port_raw = settings.get("smtp_port", "").strip() or os.environ.get("SMTP_PORT", "587").strip()
-    smtp_user = (
-        settings.get("smtp_user", "").strip()
-        or os.environ.get("SMTP_USER", "").strip()
-        or admin_gmail
+    from_email = (
+        settings.get("resend_from_email", "").strip()
+        or os.environ.get("RESEND_FROM_EMAIL", DEFAULT_RESEND_FROM).strip()
+        or DEFAULT_RESEND_FROM
     )
-    raw_pass = (
-        settings.get("smtp_pass", "")
-        or os.environ.get("HOTWHEELS_GMAIL_APP_PASSWORD", "")
-        or os.environ.get("SMTP_PASS", "")
+    api_key = (
+        settings.get("resend_api_key", "").strip()
+        or os.environ.get("RESEND_API_KEY", "").strip()
     )
-    # Strip spaces so pasted 16-char Google App Passwords ("xxxx xxxx xxxx xxxx") work reliably
-    smtp_pass = raw_pass.replace(" ", "").strip()
-    sender_email = settings.get("smtp_from", "").strip() or smtp_user or DEFAULT_ADMIN_GMAIL
+    from_header = f"HotWheels Vault <{from_email}>"
 
     attachment_name = os.path.basename(attachment_path) if attachment_path else ""
     status = "logged_offline"
     error_msg = ""
 
-    if not smtp_pass:
-        error_msg = "Gmail App Password not set yet (configured for " + sender_email + ")."
-    elif smtp_host and smtp_user and recipient:
-        msg = EmailMessage()
-        msg["Subject"] = subject
-        msg["From"] = f"HotWheels Vault <{sender_email}>"
-        msg["To"] = recipient
-        msg["Reply-To"] = sender_email
-        msg.set_content(body)
-
-        if attachment_path and os.path.isfile(attachment_path):
-            ctype, _ = mimetypes.guess_type(attachment_path)
-            maintype, subtype = (
-                ctype.split("/", 1) if ctype and "/" in ctype else ("application", "octet-stream")
-            )
-            with open(attachment_path, "rb") as f:
-                msg.add_attachment(
-                    f.read(),
-                    maintype=maintype,
-                    subtype=subtype,
-                    filename=os.path.basename(attachment_path),
-                )
-
-        tls_ctx = ssl.create_default_context()
-        try:
-            port = int(smtp_port_raw or 587)
-            if port == 465:
-                with smtplib.SMTP_SSL(smtp_host, port, context=tls_ctx, timeout=12) as server:
-                    server.login(smtp_user, smtp_pass)
-                    server.send_message(msg)
-            else:
-                with smtplib.SMTP(smtp_host, port, timeout=12) as server:
-                    server.ehlo()
-                    server.starttls(context=tls_ctx)
-                    server.ehlo()
-                    server.login(smtp_user, smtp_pass)
-                    server.send_message(msg)
+    if not api_key:
+        error_msg = "Resend API key not configured yet."
+    elif recipient:
+        ok, err = _send_via_resend(
+            api_key=api_key,
+            from_header=from_header,
+            recipient=recipient,
+            reply_to=admin_gmail,
+            subject=subject,
+            body=body,
+            attachment_path=attachment_path,
+        )
+        if ok:
             status = "sent"
-        except Exception as exc:
+        else:
             status = "failed"
-            error_msg = str(exc)[:300]
+            error_msg = err
 
     now = utc_now_iso()
     conn.execute(
@@ -102,7 +160,8 @@ def send_and_log_email(
     return {
         "status": status,
         "error": error_msg,
-        "sender": sender_email,
+        "sender": from_email,
+        "reply_to": admin_gmail,
         "recipient": recipient,
         "subject": subject,
     }
@@ -115,7 +174,7 @@ def notify_admin_new_order(
     buyer: dict,
     receipt_full_path: str | None = None,
 ) -> dict:
-    """Notify admin via pradeeprdhoni@gmail.com whenever a customer submits payment."""
+    """Notify admin whenever a customer submits payment."""
     settings = get_settings(conn)
     admin_email = (
         settings.get("admin_notify_email", "").strip()
@@ -179,7 +238,7 @@ def send_buyer_approval_email(
     tracking_number: str,
     courier_name: str = "Delhivery app",
 ) -> dict:
-    """Send order confirmation email from pradeeprdhoni@gmail.com with Delhivery app tracking."""
+    """Send order confirmation email with Delhivery app tracking."""
     lines = [
         f"Hi {buyer_name},",
         "",
@@ -221,7 +280,7 @@ def send_buyer_rejection_email(
     buyer_name: str,
     rejection_reason: str = "",
 ) -> dict:
-    """Send order rejection email from pradeeprdhoni@gmail.com, with optional reason."""
+    """Send order rejection email with optional reason."""
     lines = [
         f"Hi {buyer_name},",
         "",
@@ -278,7 +337,7 @@ def send_prebook_balance_reminder(
     upi_id: str,
     payee_name: str,
 ) -> dict:
-    """Remind selected pre-booking buyer from pradeeprdhoni@gmail.com to pay remaining balance."""
+    """Remind selected pre-booking buyer to pay remaining balance."""
     lines = [
         f"Hi {buyer_name},",
         "",
@@ -295,7 +354,7 @@ def send_prebook_balance_reminder(
         f"Payee Name: {payee_name}",
         f"Admin UPI ID: {upi_id}",
         "",
-        "Please pay the remaining balance to the Admin UPI ID above and reply with your balance UTR so we can ship via Delhivery app.",
+        "Please pay the remaining balance to the Admin UPI ID above and submit your balance UTR & screenshot in My Orders on HotWheels Vault.",
         "",
         "Thank you,",
         "HotWheels Vault",

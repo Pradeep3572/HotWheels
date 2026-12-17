@@ -8,7 +8,7 @@
   <div class="section-head">
     <h2>Email Notification Logs (Last 60)</h2>
     <p class="muted small">
-      Sender Gmail: <code>{{ admin_gmail }}</code> &middot; Shows live Gmail SMTP deliveries (`sent`), failures, and offline logs (`logged_offline` when App Password is not set).
+      Resend Sender: <code>{{ resend_from }}</code> &middot; Reply-To / Admin Alert: <code>{{ admin_gmail }}</code> &middot; Shows Resend deliveries (`sent`), failures (`failed`), and offline logs (`logged_offline` when API key is not set).
     </p>
   </div>
   {% if email_logs %}

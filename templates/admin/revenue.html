@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% block title %}Revenue &amp; Monthly Earnings — HotWheels Admin{% endblock %}
+
+{% block content %}
+{% include "admin/_admin_nav.html" %}
+
+<section class="filter-panel">
+  <form method="get" action="{{ url_for('admin_revenue') }}" class="filter-form">
+    <div class="search-row">
+      <select name="month" class="input select-sm" aria-label="Filter revenue by month">
+        <option value="all" {% if selected_month == 'all' %}selected{% endif %}>All Months</option>
+        {% for ym in available_months %}
+          <option value="{{ ym }}" {% if selected_month == ym %}selected{% endif %}>{{ ym }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit" class="btn btn-primary">Filter by Month</button>
+      {% if selected_month != 'all' %}
+        <a href="{{ url_for('admin_revenue') }}" class="btn btn-ghost">Show All Months</a>
+      {% endif %}
+    </div>
+
+    {% if available_months %}
+      <div class="category-chips">
+        <a href="{{ url_for('admin_revenue', month='all') }}" class="chip {% if selected_month == 'all' %}active{% endif %}">All Months</a>
+        {% for ym in available_months %}
+          <a href="{{ url_for('admin_revenue', month=ym) }}" class="chip {% if selected_month == ym %}active{% endif %}">{{ ym }}</a>
+        {% endfor %}
+      </div>
+    {% endif %}
+  </form>
+</section>
+
+<section class="stats-grid">
+  <div class="stat-card">
+    <span class="stat-label">Total Revenue ({{ 'All Time' if selected_month == 'all' else selected_month }})</span>
+    <strong class="stat-val">&#8377;{{ "%.2f"|format(summary.total) }}</strong>
+    <span class="stat-sub">{{ summary.count }} payment{{ '' if summary.count == 1 else 's' }}</span>
+  </div>
+  <div class="stat-card">
+    <span class="stat-label">Standard Orders</span>
+    <strong class="stat-val">&#8377;{{ "%.2f"|format(summary.standard) }}</strong>
+    <span class="stat-sub">Ready-stock checkouts</span>
+  </div>
+  <div class="stat-card">
+    <span class="stat-label">Pre-Book Advances</span>
+    <strong class="stat-val">&#8377;{{ "%.2f"|format(summary.advance) }}</strong>
+    <span class="stat-sub">Initial booking deposits</span>
+  </div>
+  <div class="stat-card">
+    <span class="stat-label">Pre-Book Balances</span>
+    <strong class="stat-val">&#8377;{{ "%.2f"|format(summary.balance) }}</strong>
+    <span class="stat-sub">Remaining amounts paid</span>
+  </div>
+</section>
+
+{% if monthly_summary %}
+  <section class="card mb-12">
+    <h2>Month-by-Month Breakdown</h2>
+    <div class="table-wrap mt-12">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Month</th>
+            <th>Payments</th>
+            <th>Standard Orders</th>
+            <th>Pre-Book Advances</th>
+            <th>Pre-Book Balances</th>
+            <th>Monthly Revenue</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for m in monthly_summary %}
+            <tr>
+              <td>
+                <a href="{{ url_for('admin_revenue', month=m.month) }}" class="link-accent">
+                  <strong>{{ m.month }}</strong>
+                </a>
+              </td>
+              <td>{{ m.payments_count }}</td>
+              <td>&#8377;{{ "%.2f"|format(m.standard_total) }}</td>
+              <td>&#8377;{{ "%.2f"|format(m.advance_total) }}</td>
+              <td>&#8377;{{ "%.2f"|format(m.balance_total) }}</td>
+              <td><strong>&#8377;{{ "%.2f"|format(m.total) }}</strong></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+{% endif %}
+
+<section class="card">
+  <h2>Payment Ledger ({{ 'All Months' if selected_month == 'all' else selected_month }})</h2>
+  {% if ledger %}
+    <div class="table-wrap mt-12">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Order</th>
+            <th>Buyer</th>
+            <th>Payment Type</th>
+            <th>UTR</th>
+            <th>Status</th>
+            <th>Amount Earned</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for entry in ledger %}
+            <tr>
+              <td class="muted small">{{ entry.paid_at }}</td>
+              <td><strong>{{ entry.order_code }}</strong></td>
+              <td>
+                <strong>{{ entry.buyer_name }}</strong>
+                <div class="muted small">{{ entry.buyer_email }}</div>
+              </td>
+              <td><span class="cond-pill">{{ entry.payment_kind }}</span></td>
+              <td><code>{{ entry.utr }}</code></td>
+              <td><span class="status-badge status-{{ entry.status|lower|replace(' ', '-') }}">{{ entry.status }}</span></td>
+              <td><strong>&#8377;{{ "%.2f"|format(entry.amount) }}</strong></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="empty-state mt-12">
+      <h3>No revenue recorded for this period</h3>
+      <p class="muted">Payments from standard orders, pre-booking advances, and pre-booking balances will appear here.</p>
+    </div>
+  {% endif %}
+</section>
+{% endblock %}
