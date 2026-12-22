@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Revenue &amp; Monthly Earnings — HotWheels Admin{% endblock %}
+{% block title %}Revenue &amp; Profit — HotWheels Admin{% endblock %}
 
 {% block content %}
 {% include "admin/_admin_nav.html" %}
@@ -36,15 +36,15 @@
     <strong class="stat-val">&#8377;{{ "%.2f"|format(summary.total) }}</strong>
     <span class="stat-sub">{{ summary.count }} payment{{ '' if summary.count == 1 else 's' }}</span>
   </div>
-  <div class="stat-card">
-    <span class="stat-label">Standard Orders</span>
-    <strong class="stat-val">&#8377;{{ "%.2f"|format(summary.standard) }}</strong>
-    <span class="stat-sub">Ready-stock checkouts</span>
+  <div class="stat-card stat-profit">
+    <span class="stat-label">Net Profit</span>
+    <strong class="stat-val profit-val">&#8377;{{ "%.2f"|format(summary.profit) }}</strong>
+    <span class="stat-sub">After &#8377;{{ "%.2f"|format(summary.cost) }} cost price</span>
   </div>
   <div class="stat-card">
     <span class="stat-label">Pre-Book Advances</span>
     <strong class="stat-val">&#8377;{{ "%.2f"|format(summary.advance) }}</strong>
-    <span class="stat-sub">Initial booking deposits</span>
+    <span class="stat-sub">Standard: &#8377;{{ "%.2f"|format(summary.standard) }}</span>
   </div>
   <div class="stat-card">
     <span class="stat-label">Pre-Book Balances</span>
@@ -62,10 +62,12 @@
           <tr>
             <th>Month</th>
             <th>Payments</th>
-            <th>Standard Orders</th>
-            <th>Pre-Book Advances</th>
-            <th>Pre-Book Balances</th>
-            <th>Monthly Revenue</th>
+            <th>Standard</th>
+            <th>Advances</th>
+            <th>Balances</th>
+            <th>Revenue</th>
+            <th>Cost</th>
+            <th>Profit</th>
           </tr>
         </thead>
         <tbody>
@@ -81,6 +83,8 @@
               <td>&#8377;{{ "%.2f"|format(m.advance_total) }}</td>
               <td>&#8377;{{ "%.2f"|format(m.balance_total) }}</td>
               <td><strong>&#8377;{{ "%.2f"|format(m.total) }}</strong></td>
+              <td class="muted">&#8377;{{ "%.2f"|format(m.cost_total) }}</td>
+              <td><strong class="profit-val">&#8377;{{ "%.2f"|format(m.profit_total) }}</strong></td>
             </tr>
           {% endfor %}
         </tbody>
@@ -99,10 +103,11 @@
             <th>Date</th>
             <th>Order</th>
             <th>Buyer</th>
-            <th>Payment Type</th>
+            <th>Type</th>
             <th>UTR</th>
-            <th>Status</th>
-            <th>Amount Earned</th>
+            <th>Revenue</th>
+            <th>Cost</th>
+            <th>Profit</th>
           </tr>
         </thead>
         <tbody>
@@ -114,10 +119,14 @@
                 <strong>{{ entry.buyer_name }}</strong>
                 <div class="muted small">{{ entry.buyer_email }}</div>
               </td>
-              <td><span class="cond-pill">{{ entry.payment_kind }}</span></td>
+              <td>
+                <span class="cond-pill">{{ entry.payment_kind }}</span>
+                <div class="muted small">{{ entry.status }}</div>
+              </td>
               <td><code>{{ entry.utr }}</code></td>
-              <td><span class="status-badge status-{{ entry.status|lower|replace(' ', '-') }}">{{ entry.status }}</span></td>
               <td><strong>&#8377;{{ "%.2f"|format(entry.amount) }}</strong></td>
+              <td class="muted">&#8377;{{ "%.2f"|format(entry.cost) }}</td>
+              <td><strong class="profit-val">&#8377;{{ "%.2f"|format(entry.profit) }}</strong></td>
             </tr>
           {% endfor %}
         </tbody>

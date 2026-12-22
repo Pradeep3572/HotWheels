@@ -4,19 +4,18 @@
 {% block content %}
 <section class="hero">
   <div class="hero-copy">
-    <span class="eyebrow">COLLECTOR GRADE 1:64 DIECAST</span>
-    <h1>Hunt Rare Hot Wheels.<br>Sealed, Open &amp; Pre-Booking.</h1>
+    <span class="eyebrow">COLLECTOR GRADE DIECAST</span>
+    <h1>Hunt Rare Hot Wheels.<br>Sealed, Open &amp; Pre-Book.</h1>
     <p>
-      Browse our live diecast vault for free and click any car to open its full gallery &amp; specs in a new page.
-      Sign in with a real <strong>@gmail.com</strong> account when you're ready to buy via UPI.
+      Browse free &amp; build your cart anytime. Tap any car to inspect full gallery &amp; packaging details.
     </p>
   </div>
   <div class="hero-legend">
     <div class="legend-title">Live Stock Tiers</div>
     <div class="legend-pills">
-      <span class="avail-badge avail-high">High (10+ left)</span>
-      <span class="avail-badge avail-limited">Limited (4–9 left)</span>
-      <span class="avail-badge avail-low">Low (1–3 left)</span>
+      <span class="avail-badge avail-high">High (10+)</span>
+      <span class="avail-badge avail-limited">Limited (4–9)</span>
+      <span class="avail-badge avail-low">Low (1–3)</span>
     </div>
   </div>
 </section>
@@ -28,13 +27,13 @@
         type="search"
         name="q"
         value="{{ filters.q }}"
-        placeholder="Search car name, series, color (e.g., BMW M3, Skyline, Porsche)..."
+        placeholder="Search car, series, color..."
         class="input search-input"
       >
       <select name="type" class="input select-sm" aria-label="Filter by listing type">
         <option value="all" {% if filters.type == 'all' %}selected{% endif %}>All Listings</option>
         <option value="standard" {% if filters.type == 'standard' %}selected{% endif %}>Ready Stock</option>
-        <option value="prebook" {% if filters.type == 'prebook' %}selected{% endif %}>Pre-Booking Only</option>
+        <option value="prebook" {% if filters.type == 'prebook' %}selected{% endif %}>Pre-Booking</option>
       </select>
       <select name="condition" class="input select-sm" aria-label="Filter by condition">
         <option value="All" {% if filters.condition == 'All' %}selected{% endif %}>All Conditions</option>
@@ -43,17 +42,17 @@
         {% endfor %}
       </select>
       <select name="availability" class="input select-sm" aria-label="Filter by availability">
-        <option value="all" {% if filters.availability == 'all' %}selected{% endif %}>All Availability</option>
-        <option value="high" {% if filters.availability == 'high' %}selected{% endif %}>High Stock</option>
-        <option value="limited" {% if filters.availability == 'limited' %}selected{% endif %}>Limited Stock</option>
-        <option value="low" {% if filters.availability == 'low' %}selected{% endif %}>Low Stock</option>
-        <option value="in_stock" {% if filters.availability == 'in_stock' %}selected{% endif %}>In Stock Only</option>
+        <option value="all" {% if filters.availability == 'all' %}selected{% endif %}>All Stock</option>
+        <option value="high" {% if filters.availability == 'high' %}selected{% endif %}>High</option>
+        <option value="limited" {% if filters.availability == 'limited' %}selected{% endif %}>Limited</option>
+        <option value="low" {% if filters.availability == 'low' %}selected{% endif %}>Low</option>
+        <option value="in_stock" {% if filters.availability == 'in_stock' %}selected{% endif %}>In Stock</option>
       </select>
       <select name="sort" class="input select-sm" aria-label="Sort products">
-        <option value="newest" {% if filters.sort == 'newest' %}selected{% endif %}>Newest First</option>
-        <option value="price_asc" {% if filters.sort == 'price_asc' %}selected{% endif %}>Price: Low to High</option>
-        <option value="price_desc" {% if filters.sort == 'price_desc' %}selected{% endif %}>Price: High to Low</option>
-        <option value="qty_desc" {% if filters.sort == 'qty_desc' %}selected{% endif %}>Most Available</option>
+        <option value="newest" {% if filters.sort == 'newest' %}selected{% endif %}>Newest</option>
+        <option value="price_asc" {% if filters.sort == 'price_asc' %}selected{% endif %}>Price: Low-High</option>
+        <option value="price_desc" {% if filters.sort == 'price_desc' %}selected{% endif %}>Price: High-Low</option>
+        <option value="qty_desc" {% if filters.sort == 'qty_desc' %}selected{% endif %}>Most Stock</option>
       </select>
       <button type="submit" class="btn btn-primary">Search</button>
       {% if filters.q or filters.category != 'All' or filters.condition != 'All' or filters.availability != 'all' or filters.type != 'all' %}
@@ -77,7 +76,7 @@
 </section>
 
 <section class="results-bar">
-  <span>Showing <strong>{{ products|length }}</strong> diecast model{{ '' if products|length == 1 else 's' }} &middot; Click any car to open full specs &amp; media gallery in a new tab</span>
+  <span>Showing <strong>{{ products|length }}</strong> diecast model{{ '' if products|length == 1 else 's' }}</span>
 </section>
 
 {% if products %}
@@ -87,9 +86,6 @@
         <a href="{{ url_for('product_detail', product_id=car.id) }}" target="_blank" rel="noopener" class="car-thumb-link">
           <div class="car-thumb">
             <img src="{{ car.image_url or url_for('car_art_svg', product_id=car.id) }}" alt="{{ car.car_name }}" loading="lazy">
-            <span class="cond-tag {% if car.condition == 'Sealed' %}cond-sealed{% else %}cond-open{% endif %}">
-              {{ car.condition }}
-            </span>
             {% if car.is_prebook %}
               <span class="prebook-tag">PRE-BOOK</span>
             {% endif %}
@@ -100,7 +96,7 @@
           <div class="car-meta-row">
             <span class="cat-label">{{ car.category }}</span>
             <span class="avail-badge avail-{{ car.availability.tier }}">
-              {{ car.availability.label }}{% if car.quantity > 0 %} &middot; {{ car.quantity }} {{ 'slots' if car.is_prebook else 'left' }}{% endif %}
+              {{ car.availability.label }}{% if car.quantity > 0 %} &middot; {{ car.quantity }}{% endif %}
             </span>
           </div>
 
@@ -109,25 +105,46 @@
               {{ car.car_name }}
             </a>
           </h2>
+
+          <div class="car-badges-row">
+            <span class="cond-pill {% if car.condition == 'Sealed' %}cond-pill-sealed{% else %}cond-pill-open{% endif %}">
+              {{ car.condition }}
+            </span>
+            {% if car.scale and car.scale != '1:64' %}
+              <span class="spec-chip">{{ car.scale }}</span>
+            {% else %}
+              <span class="spec-chip">1:64</span>
+            {% endif %}
+            {% if car.packaging_format and car.packaging_format != 'Standard' %}
+              <span class="spec-chip">{{ car.packaging_format }}</span>
+            {% endif %}
+          </div>
+
           <p class="car-sub">
-            {{ car.series }} &middot; {{ car.year }} &middot; {{ car.color }}
+            {{ car.series }} &middot; {{ car.year }}
             {% if car.photo_count or car.video_count %}
               &middot; {{ car.photo_count }}P{% if car.video_count %}/{{ car.video_count }}V{% endif %}
             {% endif %}
           </p>
+
           {% if car.description %}
             <p class="car-desc">{{ car.description }}</p>
           {% endif %}
 
           {% if car.is_prebook %}
             <div class="prebook-mini">
-              <span>Advance: <strong>&#8377;{{ "%.2f"|format(car.pricing.payable_unit_price) }}</strong></span>
-              <span class="muted small">Total: &#8377;{{ "%.2f"|format(car.pricing.full_unit_price) }}</span>
+              <span>Adv: <strong>&#8377;{{ "%.0f"|format(car.pricing.payable_unit_price) }}</strong></span>
+              <span class="muted small">Total: &#8377;{{ "%.0f"|format(car.pricing.full_unit_price) }}</span>
             </div>
           {% endif %}
 
           <div class="car-footer">
-            <div class="price-tag">&#8377;{{ "%.2f"|format(car.pricing.payable_unit_price) }}</div>
+            <div class="price-stack">
+              <div class="price-tag">&#8377;{{ "%.2f"|format(car.pricing.payable_unit_price) }}</div>
+              {% if car.mrp and car.mrp > car.pricing.full_unit_price and not car.is_prebook %}
+                <span class="mrp-strike">&#8377;{{ "%.0f"|format(car.mrp) }}</span>
+              {% endif %}
+            </div>
             <div class="car-card-actions">
               <a href="{{ url_for('product_detail', product_id=car.id) }}" target="_blank" rel="noopener" class="btn btn-outline btn-xs" title="Open full description in new tab">
                 View &#8599;
@@ -138,7 +155,7 @@
                   <input type="hidden" name="product_id" value="{{ car.id }}">
                   <input type="hidden" name="quantity" value="1">
                   <button type="submit" class="btn btn-primary btn-sm">
-                    {{ 'Pre-Book' if car.is_prebook else 'Add to Cart' }}
+                    {{ 'Pre-Book' if car.is_prebook else 'Add' }}
                   </button>
                 </form>
               {% else %}

@@ -25,11 +25,13 @@ from car_svg import ensure_seed_car_svgs, render_car_svg
 from db import (
     BASE_DIR,
     CAR_CONDITIONS,
+    CAR_SCALES,
     DEFAULT_CATEGORIES,
     DEFAULT_DB_PATH,
     MAX_PRODUCT_IMAGES,
     MAX_PRODUCT_VIDEOS,
     ORDER_STATUSES,
+    PACKAGING_FORMATS,
     get_availability,
     get_connection,
     get_settings,
@@ -907,6 +909,8 @@ def create_app(test_config: dict | None = None) -> Flask:
                 line_total = round(unit_payable * req_qty, 2)
                 full_line_total = round(pricing["full_unit_price"] * req_qty, 2)
                 balance_due = round(pricing["balance_unit"] * req_qty, 2)
+                cost_unit = round(float(fresh_prod["cost_price"] or 0), 2)
+                cost_line = round(cost_unit * req_qty, 2)
                 computed_total += line_total
 
                 verified_items.append(
@@ -915,6 +919,10 @@ def create_app(test_config: dict | None = None) -> Flask:
                         "car_name": fresh_prod["car_name"],
                         "category": fresh_prod["category"],
                         "condition": fresh_prod["condition"],
+                        "packaging_format": fresh_prod["packaging_format"] or "Standard",
+                        "scale": fresh_prod["scale"] or "1:64",
+                        "cost_unit_price": cost_unit,
+                        "cost_line_total": cost_line,
                         "unit_price": unit_payable,
                         "quantity": req_qty,
                         "line_total": line_total,
@@ -959,9 +967,10 @@ def create_app(test_config: dict | None = None) -> Flask:
                     """
                     INSERT INTO order_items (
                         order_id, product_id, car_name, category, condition,
+                        packaging_format, scale, cost_unit_price, cost_line_total,
                         unit_price, quantity, line_total,
                         is_prebook, full_unit_price, full_line_total, balance_due
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         order_id,
@@ -969,6 +978,10 @@ def create_app(test_config: dict | None = None) -> Flask:
                         vi["car_name"],
                         vi["category"],
                         vi["condition"],
+                        vi["packaging_format"],
+                        vi["scale"],
+                        vi["cost_unit_price"],
+                        vi["cost_line_total"],
                         vi["unit_price"],
                         vi["quantity"],
                         vi["line_total"],
@@ -1335,15 +1348,39 @@ def create_app(test_config: dict | None = None) -> Flask:
         prebook_cnt = sum(1 for p in prods if int(p["is_prebook"]) == 1)
         total_users = db.execute("SELECT COUNT(*) AS c FROM users").fetchone()["c"]
         orders = db.execute(
-            "SELECT status, total_amount, balance_paid, balance_status FROM orders"
+            "SELECT id, status, total_amount, balance_paid, balance_status FROM orders"
         ).fetchall()
         pending_orders = sum(1 for o in orders if o["status"] == "Pending Verification")
-        total_revenue = sum(
-            float(o["total_amount"])
-            + (float(o["balance_paid"] or 0) if o["balance_status"] != "Rejected" else 0.0)
-            for o in orders
-            if o["status"] not in ("Cancelled", "Rejected")
-        )
+
+        total_revenue = 0.0
+        total_cost = 0.0
+        for o in orders:
+            if o["status"] in ("Cancelled", "Rejected"):
+                continue
+            collected = float(o["total_amount"]) + (
+                float(o["balance_paid"] or 0) if o["balance_status"] != "Rejected" else 0.0
+            )
+            total_revenue += collected
+            oi_agg = db.execute(
+                """
+                SELECT COALESCE(SUM(cost_line_total), 0) AS c_sum,
+                       COALESCE(SUM(CASE WHEN full_line_total > 0 THEN full_line_total ELSE line_total END), 0) AS f_sum
+                FROM order_items WHERE order_id = ?
+                """,
+                (o["id"],),
+            ).fetchone()
+            order_cost = float(oi_agg["c_sum"] or 0)
+            full_val = float(oi_agg["f_sum"] or 0)
+            if order_cost > 0:
+                if full_val > 0:
+                    ratio = min(1.0, collected / full_val)
+                    total_cost += order_cost * ratio
+                else:
+                    total_cost += order_cost
+
+        total_revenue = round(total_revenue, 2)
+        total_cost = round(total_cost, 2)
+        total_profit = round(total_revenue - total_cost, 2)
         return {
             "total_products": len(prods),
             "total_units": total_units,
@@ -1352,7 +1389,9 @@ def create_app(test_config: dict | None = None) -> Flask:
             "total_users": total_users,
             "total_orders": len(orders),
             "pending_orders": pending_orders,
-            "total_revenue": round(total_revenue, 2),
+            "total_revenue": total_revenue,
+            "total_cost": total_cost,
+            "total_profit": total_profit,
         }
 
     def _all_categories(db: sqlite3.Connection) -> list[str]:
@@ -1379,6 +1418,8 @@ def create_app(test_config: dict | None = None) -> Flask:
             resend_ready=resend_ready,
             categories=_all_categories(db),
             conditions=CAR_CONDITIONS,
+            packaging_formats=PACKAGING_FORMATS,
+            car_scales=CAR_SCALES,
             max_images=MAX_PRODUCT_IMAGES,
             max_videos=MAX_PRODUCT_VIDEOS,
         )
@@ -1545,13 +1586,35 @@ def create_app(test_config: dict | None = None) -> Flask:
                     "advance_total": 0.0,
                     "balance_total": 0.0,
                     "total": 0.0,
+                    "cost_total": 0.0,
+                    "profit_total": 0.0,
                     "payments_count": 0,
                 }
             return monthly_map[ym]
 
         for row in rows:
+            oi_agg = db.execute(
+                """
+                SELECT COALESCE(SUM(cost_line_total), 0) AS c_sum,
+                       COALESCE(SUM(CASE WHEN full_line_total > 0 THEN full_line_total ELSE line_total END), 0) AS f_sum
+                FROM order_items WHERE order_id = ?
+                """,
+                (row["id"],),
+            ).fetchone()
+            order_cost = float(oi_agg["c_sum"] or 0)
+            full_val = float(oi_agg["f_sum"] or 0)
+
+            def _calc_cost_share(amt: float) -> float:
+                if order_cost <= 0:
+                    return 0.0
+                if full_val > 0:
+                    return round(order_cost * min(1.0, amt / full_val), 2)
+                return round(order_cost, 2)
+
             init_month = (row["created_at"] or "")[:7] or "Unknown"
             init_amt = round(float(row["total_amount"]), 2)
+            init_cost = _calc_cost_share(init_amt)
+            init_profit = round(init_amt - init_cost, 2)
             is_pb = row["order_type"] in ("prebook", "mixed")
             kind = "Pre-Book Advance" if is_pb else "Standard Order"
 
@@ -1561,6 +1624,8 @@ def create_app(test_config: dict | None = None) -> Flask:
             else:
                 m_entry["standard_total"] = round(m_entry["standard_total"] + init_amt, 2)
             m_entry["total"] = round(m_entry["total"] + init_amt, 2)
+            m_entry["cost_total"] = round(m_entry["cost_total"] + init_cost, 2)
+            m_entry["profit_total"] = round(m_entry["profit_total"] + init_profit, 2)
             m_entry["payments_count"] += 1
 
             ledger.append(
@@ -1574,15 +1639,21 @@ def create_app(test_config: dict | None = None) -> Flask:
                     "utr": row["transaction_ref"],
                     "status": row["status"],
                     "amount": init_amt,
+                    "cost": init_cost,
+                    "profit": init_profit,
                 }
             )
 
             bal_amt = round(float(row["balance_paid"] or 0), 2)
             if bal_amt > 0 and row["balance_status"] != "Rejected":
                 bal_month = (row["balance_paid_at"] or row["created_at"] or "")[:7] or init_month
+                bal_cost = _calc_cost_share(bal_amt)
+                bal_profit = round(bal_amt - bal_cost, 2)
                 b_entry = _ensure_month(bal_month)
                 b_entry["balance_total"] = round(b_entry["balance_total"] + bal_amt, 2)
                 b_entry["total"] = round(b_entry["total"] + bal_amt, 2)
+                b_entry["cost_total"] = round(b_entry["cost_total"] + bal_cost, 2)
+                b_entry["profit_total"] = round(b_entry["profit_total"] + bal_profit, 2)
                 b_entry["payments_count"] += 1
 
                 ledger.append(
@@ -1596,6 +1667,8 @@ def create_app(test_config: dict | None = None) -> Flask:
                         "utr": row["balance_transaction_ref"],
                         "status": row["balance_status"] or "Submitted",
                         "amount": bal_amt,
+                        "cost": bal_cost,
+                        "profit": bal_profit,
                     }
                 )
 
@@ -1612,6 +1685,8 @@ def create_app(test_config: dict | None = None) -> Flask:
 
         summary = {
             "total": round(sum(e["amount"] for e in filtered_ledger), 2),
+            "cost": round(sum(e["cost"] for e in filtered_ledger), 2),
+            "profit": round(sum(e["profit"] for e in filtered_ledger), 2),
             "standard": round(sum(e["amount"] for e in filtered_ledger if e["payment_kind"] == "Standard Order"), 2),
             "advance": round(sum(e["amount"] for e in filtered_ledger if e["payment_kind"] == "Pre-Book Advance"), 2),
             "balance": round(sum(e["amount"] for e in filtered_ledger if e["payment_kind"] == "Pre-Book Balance"), 2),
@@ -1749,6 +1824,14 @@ def create_app(test_config: dict | None = None) -> Flask:
         if category == "__custom__" or not category:
             category = custom_category
         condition = request.form.get("condition", "Sealed").strip()
+        packaging_format = request.form.get("packaging_format", "Standard").strip() or "Standard"
+        if packaging_format not in PACKAGING_FORMATS:
+            packaging_format = "Standard"
+        scale = request.form.get("scale", "1:64").strip() or "1:64"
+        custom_scale = request.form.get("custom_scale", "").strip()
+        if scale == "Other" and custom_scale:
+            scale = custom_scale
+        model_number = request.form.get("model_number", "").strip()
         series = request.form.get("series", "Mainline").strip() or "Mainline"
         color = request.form.get("color", "Flame Red").strip() or "Flame Red"
         description = request.form.get("description", "").strip()
@@ -1756,11 +1839,13 @@ def create_app(test_config: dict | None = None) -> Flask:
 
         try:
             price = round(float(request.form.get("price", "0")), 2)
+            cost_price = round(float(request.form.get("cost_price", "0") or 0), 2)
+            mrp = round(float(request.form.get("mrp", "0") or 0), 2)
             quantity = int(request.form.get("quantity", "0"))
             year = int(request.form.get("year", "2025") or 2025)
             advance_amt = round(float(request.form.get("prebook_advance_amount", "0") or 0), 2)
         except ValueError:
-            flash("Price, quantity, advance amount, and year must be valid numbers.", "danger")
+            flash("Price, cost price, MRP, quantity, advance amount, and year must be valid numbers.", "danger")
             return redirect(url_for("admin_dashboard"))
 
         if not car_name or not category:
@@ -1769,8 +1854,8 @@ def create_app(test_config: dict | None = None) -> Flask:
         if condition not in CAR_CONDITIONS:
             flash("Condition must be either Sealed or Open Piece.", "danger")
             return redirect(url_for("admin_dashboard"))
-        if price < 0 or quantity < 0:
-            flash("Price and quantity cannot be negative.", "danger")
+        if price < 0 or cost_price < 0 or mrp < 0 or quantity < 0:
+            flash("Prices and quantity cannot be negative.", "danger")
             return redirect(url_for("admin_dashboard"))
         if is_prebook:
             if quantity <= 0:
@@ -1790,16 +1875,22 @@ def create_app(test_config: dict | None = None) -> Flask:
         cur = db.execute(
             """
             INSERT INTO products (
-                car_name, category, condition, price, quantity,
+                car_name, category, condition, packaging_format, scale,
+                model_number, mrp, cost_price, price, quantity,
                 series, year, color, image_url, description,
                 is_prebook, prebook_total_slots, prebook_advance_amount, prebook_in_stock,
                 is_active, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, 0, 1, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, 0, 1, ?, ?)
             """,
             (
                 car_name,
                 category,
                 condition,
+                packaging_format,
+                scale,
+                model_number,
+                mrp,
+                cost_price,
                 price,
                 quantity,
                 series,
@@ -1849,6 +1940,14 @@ def create_app(test_config: dict | None = None) -> Flask:
             if category == "__custom__" or not category:
                 category = custom_category
             condition = request.form.get("condition", "Sealed").strip()
+            packaging_format = request.form.get("packaging_format", "Standard").strip() or "Standard"
+            if packaging_format not in PACKAGING_FORMATS:
+                packaging_format = "Standard"
+            scale = request.form.get("scale", "1:64").strip() or "1:64"
+            custom_scale = request.form.get("custom_scale", "").strip()
+            if scale == "Other" and custom_scale:
+                scale = custom_scale
+            model_number = request.form.get("model_number", "").strip()
             series = request.form.get("series", "Mainline").strip() or "Mainline"
             color = request.form.get("color", "Flame Red").strip() or "Flame Red"
             description = request.form.get("description", "").strip()
@@ -1857,12 +1956,14 @@ def create_app(test_config: dict | None = None) -> Flask:
 
             try:
                 price = round(float(request.form.get("price", "0")), 2)
+                cost_price = round(float(request.form.get("cost_price", "0") or 0), 2)
+                mrp = round(float(request.form.get("mrp", "0") or 0), 2)
                 quantity = int(request.form.get("quantity", "0"))
                 year = int(request.form.get("year", "2025") or 2025)
                 advance_amt = round(float(request.form.get("prebook_advance_amount", "0") or 0), 2)
                 total_slots = int(request.form.get("prebook_total_slots", str(quantity)) or quantity)
             except ValueError:
-                flash("Price, quantity, advance amount, and year must be valid numbers.", "danger")
+                flash("Price, cost price, MRP, quantity, advance amount, and year must be valid numbers.", "danger")
                 return redirect(url_for("admin_edit_product", product_id=product_id))
 
             if not car_name or not category:
@@ -1871,8 +1972,8 @@ def create_app(test_config: dict | None = None) -> Flask:
             if condition not in CAR_CONDITIONS:
                 flash("Condition must be either Sealed or Open Piece.", "danger")
                 return redirect(url_for("admin_edit_product", product_id=product_id))
-            if price < 0 or quantity < 0:
-                flash("Price and quantity cannot be negative.", "danger")
+            if price < 0 or cost_price < 0 or mrp < 0 or quantity < 0:
+                flash("Prices and quantity cannot be negative.", "danger")
                 return redirect(url_for("admin_edit_product", product_id=product_id))
             if prebook_in_stock:
                 is_prebook = 0
@@ -1883,7 +1984,8 @@ def create_app(test_config: dict | None = None) -> Flask:
             db.execute(
                 """
                 UPDATE products
-                SET car_name = ?, category = ?, condition = ?, price = ?, quantity = ?,
+                SET car_name = ?, category = ?, condition = ?, packaging_format = ?, scale = ?,
+                    model_number = ?, mrp = ?, cost_price = ?, price = ?, quantity = ?,
                     series = ?, year = ?, color = ?, description = ?,
                     is_prebook = ?, prebook_total_slots = ?, prebook_advance_amount = ?,
                     prebook_in_stock = ?, updated_at = ?
@@ -1893,6 +1995,11 @@ def create_app(test_config: dict | None = None) -> Flask:
                     car_name,
                     category,
                     condition,
+                    packaging_format,
+                    scale,
+                    model_number,
+                    mrp,
+                    cost_price,
                     price,
                     quantity,
                     series,
@@ -1928,6 +2035,8 @@ def create_app(test_config: dict | None = None) -> Flask:
             videos=videos,
             categories=_all_categories(db),
             conditions=CAR_CONDITIONS,
+            packaging_formats=PACKAGING_FORMATS,
+            car_scales=CAR_SCALES,
             max_images=MAX_PRODUCT_IMAGES,
             max_videos=MAX_PRODUCT_VIDEOS,
         )

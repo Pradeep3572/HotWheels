@@ -8,26 +8,197 @@
   <a href="{{ url_for('admin_inventory') }}" class="stat-card stat-link">
     <span class="stat-label">Active Castings</span>
     <strong class="stat-val">{{ stats.total_products }}</strong>
-    <span class="stat-sub">{{ stats.total_units }} total units / slots</span>
+    <span class="stat-sub">{{ stats.total_units }} units &middot; {{ stats.low_or_out }} low/out</span>
   </a>
-  <a href="{{ url_for('admin_inventory', availability='low') }}" class="stat-card stat-link">
-    <span class="stat-label">Low / Sold Out</span>
-    <strong class="stat-val text-warn">{{ stats.low_or_out }}</strong>
-    <span class="stat-sub">View filtered low stock &rarr;</span>
-  </a>
-  <a href="{{ url_for('admin_users') }}" class="stat-card stat-link">
-    <span class="stat-label">Registered Buyers</span>
-    <strong class="stat-val">{{ stats.total_users }}</strong>
-    <span class="stat-sub">Non-temp Gmail accounts &rarr;</span>
+  <a href="{{ url_for('admin_transactions') }}" class="stat-card stat-link">
+    <span class="stat-label">Orders &amp; Buyers</span>
+    <strong class="stat-val">{{ stats.total_orders }}</strong>
+    <span class="stat-sub">{{ stats.pending_orders }} pending &middot; {{ stats.total_users }} Gmail buyers</span>
   </a>
   <a href="{{ url_for('admin_revenue') }}" class="stat-card stat-link">
     <span class="stat-label">Total Revenue</span>
     <strong class="stat-val">&#8377;{{ "%.2f"|format(stats.total_revenue) }}</strong>
-    <span class="stat-sub">{{ stats.total_orders }} orders ({{ stats.pending_orders }} pending) &rarr;</span>
+    <span class="stat-sub">Advance + Balance &middot; Filter by month &rarr;</span>
+  </a>
+  <a href="{{ url_for('admin_revenue') }}" class="stat-card stat-link stat-profit">
+    <span class="stat-label">Total Profit (Net)</span>
+    <strong class="stat-val profit-val">&#8377;{{ "%.2f"|format(stats.total_profit) }}</strong>
+    <span class="stat-sub">After &#8377;{{ "%.2f"|format(stats.total_cost) }} cost price</span>
   </a>
 </section>
 
 <div class="admin-top-grid">
+  <!-- Add New Hot Wheels Car (Reference Mobile-First Collector Drop UI) -->
+  <section class="card drop-card">
+    <h2>Add New Hot Wheels Car</h2>
+    <p class="muted small mb-12">List a ready-stock car or Pre-Booking drop (up to {{ max_images }} photos &amp; {{ max_videos }} videos).</p>
+
+    <form method="post" action="{{ url_for('admin_add_product') }}" enctype="multipart/form-data" class="stack-form">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+
+      <div class="form-grid">
+        <div class="field">
+          <label class="field-cap" for="car_name">MODEL NAME *</label>
+          <input id="car_name" type="text" name="car_name" placeholder="Nissan Skyline GT-R R34" required class="input input-dark">
+        </div>
+        <div class="field">
+          <label class="field-cap" for="category">CATEGORY *</label>
+          <select id="category" name="category" class="input input-dark" data-custom-toggle="custom-cat-wrap">
+            {% for cat in categories %}
+              <option value="{{ cat }}">{{ cat }}</option>
+            {% endfor %}
+            <option value="__custom__">+ Custom Category...</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="field hidden" id="custom-cat-wrap">
+        <label class="field-cap" for="custom_category">CUSTOM CATEGORY NAME</label>
+        <input id="custom_category" type="text" name="custom_category" placeholder="e.g., Ferrari, Mini GT" class="input input-dark">
+      </div>
+
+      <!-- Packaging Format Pill Tiles -->
+      <div class="selector-box">
+        <div class="selector-head">PACKAGING FORMAT</div>
+        <div class="selector-sub">Choose packaging type or dual split</div>
+        <div class="pill-grid">
+          {% for pkg in packaging_formats %}
+            <label class="pill-option">
+              <input type="radio" name="packaging_format" value="{{ pkg }}" {% if loop.first %}checked{% endif %}>
+              <span class="pill-face">
+                {% if pkg == 'Box' %}&#128230; {% elif pkg == 'Blister' %}&#127991; {% elif pkg == 'Acrylic' %}&#128142; {% elif pkg == 'Both (Box+Blister)' %}&#9889; {% endif %}
+                {{ pkg|upper }}
+              </span>
+            </label>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- Scale Radio Sheet Selector -->
+      <div class="field">
+        <label class="field-cap">SCALE</label>
+        <button type="button" class="sheet-trigger" data-open-sheet="add-scale-sheet">
+          <span id="add-scale-label">1:64</span>
+          <span class="muted">&#9662;</span>
+        </button>
+
+        <div class="sheet-backdrop hidden" id="add-scale-sheet" role="dialog" aria-label="Select Scale">
+          <div class="sheet-card">
+            <div class="sheet-head">
+              <strong>Select Scale</strong>
+              <button type="button" class="btn btn-ghost btn-xs" data-close-sheet="add-scale-sheet">Done</button>
+            </div>
+            <div class="sheet-list">
+              {% for sc in car_scales %}
+                <label class="sheet-row">
+                  <span>{{ sc }}</span>
+                  <input type="radio" name="scale" value="{{ sc }}" data-scale-target="add-scale-label" data-custom-scale="add-custom-scale-wrap" {% if sc == '1:64' %}checked{% endif %}>
+                  <span class="sheet-radio-dot"></span>
+                </label>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+
+        <div class="field hidden mt-8" id="add-custom-scale-wrap">
+          <input type="text" name="custom_scale" placeholder="Enter custom scale (e.g., 1:32)" class="input input-dark">
+        </div>
+      </div>
+
+      <!-- Condition Pill Selector -->
+      <div class="selector-box">
+        <div class="selector-head">CONDITION</div>
+        <div class="pill-grid pill-grid-2">
+          {% for cond in conditions %}
+            <label class="pill-option">
+              <input type="radio" name="condition" value="{{ cond }}" {% if cond == 'Sealed' %}checked{% endif %}>
+              <span class="pill-face">{{ 'New / Sealed' if cond == 'Sealed' else 'Open Piece' }}</span>
+            </label>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label class="field-cap" for="model_number">MODEL NUMBER</label>
+          <input id="model_number" type="text" name="model_number" placeholder="e.g., MGT00123" class="input input-dark">
+        </div>
+        <div class="field">
+          <label class="field-cap" for="mrp">MRP (&#8377;)</label>
+          <input id="mrp" type="number" step="0.01" min="0" name="mrp" placeholder="e.g., 599 (Optional)" class="input input-dark">
+        </div>
+      </div>
+
+      <div class="form-grid-3">
+        <div class="field">
+          <label class="field-cap accent-cap" for="price">YOUR PRICE (&#8377;) *</label>
+          <input id="price" type="number" step="0.01" min="0" name="price" placeholder="300" required class="input input-dark input-profit-sell">
+        </div>
+        <div class="field">
+          <label class="field-cap" for="cost_price">COST PRICE (&#8377;)</label>
+          <input id="cost_price" type="number" step="0.01" min="0" name="cost_price" placeholder="200 (Bought at)" class="input input-dark input-profit-cost">
+        </div>
+        <div class="field">
+          <label class="field-cap" for="quantity">STOCK COUNT *</label>
+          <input id="quantity" type="number" min="0" name="quantity" placeholder="10" required class="input input-dark">
+        </div>
+      </div>
+      <div class="profit-hint small muted" id="add-profit-preview">Enter selling &amp; cost price to preview unit profit.</div>
+
+      <div class="prebook-admin-toggle mt-8">
+        <label class="checkbox-label">
+          <input type="checkbox" name="is_prebook" value="1" id="is-prebook-checkbox">
+          <span>Enable Pre-Booking Mode (Customers pay advance now, balance when in stock)</span>
+        </label>
+        <div class="field hidden mt-8" id="prebook-advance-wrap">
+          <label class="field-cap" for="prebook_advance_amount">ADVANCE BOOKING AMOUNT (&#8377;) *</label>
+          <input
+            id="prebook_advance_amount"
+            type="number"
+            step="0.01"
+            min="1"
+            name="prebook_advance_amount"
+            placeholder="e.g., 200 (must be less than Your Price)"
+            class="input input-dark"
+          >
+        </div>
+      </div>
+
+      <div class="form-grid-3 mt-12">
+        <div class="field">
+          <label class="field-cap" for="series">SERIES</label>
+          <input id="series" type="text" name="series" value="Mainline" class="input input-dark">
+        </div>
+        <div class="field">
+          <label class="field-cap" for="year">YEAR</label>
+          <input id="year" type="number" min="1968" max="2030" name="year" value="2025" class="input input-dark">
+        </div>
+        <div class="field">
+          <label class="field-cap" for="color">COLOR</label>
+          <input id="color" type="text" name="color" placeholder="Laguna Seca Blue" class="input input-dark">
+        </div>
+      </div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label class="field-cap" for="product_images">CAR PHOTOS (UP TO {{ max_images }})</label>
+          <input id="product_images" type="file" name="product_images" accept=".png,.jpg,.jpeg,.webp" multiple class="input input-dark file-input">
+        </div>
+        <div class="field">
+          <label class="field-cap" for="product_videos">CAR VIDEOS (UP TO {{ max_videos }})</label>
+          <input id="product_videos" type="file" name="product_videos" accept=".mp4,.webm,.mov" multiple class="input input-dark file-input">
+        </div>
+      </div>
+
+      <div class="field">
+        <label class="field-cap" for="description">FULL PRODUCT DESCRIPTION</label>
+        <textarea id="description" name="description" rows="2" placeholder="Full collector description, card condition, Real Riders, blister status..." class="input input-dark"></textarea>
+      </div>
+
+      <button type="submit" class="btn btn-drop btn-block">Push Car Live &#128293;</button>
+    </form>
+  </section>
+
   <!-- Minimal UPI & Resend Email Settings -->
   <section class="card">
     <h2>UPI &amp; Resend Email Settings</h2>
@@ -83,107 +254,6 @@
         <input type="email" name="test_recipient" value="{{ admin_gmail }}" placeholder="Test recipient email" class="input input-xs-wide">
         <button type="submit" class="btn btn-outline btn-sm">Send Test Email</button>
       </div>
-    </form>
-  </section>
-
-  <!-- Add New Hot Wheels Car -->
-  <section class="card">
-    <h2>Add New Hot Wheels Car (Up to {{ max_images }} Photos &amp; {{ max_videos }} Videos)</h2>
-    <p class="muted small mb-12">List a ready-stock car or open a Pre-Booking drop with advance booking payment.</p>
-    <form method="post" action="{{ url_for('admin_add_product') }}" enctype="multipart/form-data" class="stack-form">
-      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-
-      <div class="form-grid">
-        <div class="field">
-          <label for="car_name">Car Name *</label>
-          <input id="car_name" type="text" name="car_name" placeholder="e.g., BMW M3 E46 GTR" required class="input">
-        </div>
-        <div class="field">
-          <label for="category">Category *</label>
-          <select id="category" name="category" class="input" data-custom-toggle="custom-cat-wrap">
-            {% for cat in categories %}
-              <option value="{{ cat }}">{{ cat }}</option>
-            {% endfor %}
-            <option value="__custom__">+ Custom Category...</option>
-          </select>
-        </div>
-      </div>
-
-      <div class="field hidden" id="custom-cat-wrap">
-        <label for="custom_category">Custom Category Name</label>
-        <input id="custom_category" type="text" name="custom_category" placeholder="e.g., Ferrari, Classics" class="input">
-      </div>
-
-      <div class="form-grid-3">
-        <div class="field">
-          <label for="condition">Condition *</label>
-          <select id="condition" name="condition" class="input" required>
-            {% for cond in conditions %}
-              <option value="{{ cond }}">{{ cond }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div class="field">
-          <label for="price">Total Car Amount (&#8377;) *</label>
-          <input id="price" type="number" step="0.01" min="0" name="price" placeholder="499" required class="input">
-        </div>
-        <div class="field">
-          <label for="quantity">Total Number of Cars *</label>
-          <input id="quantity" type="number" min="0" name="quantity" placeholder="10" required class="input">
-        </div>
-      </div>
-
-      <div class="prebook-admin-toggle">
-        <label class="checkbox-label">
-          <input type="checkbox" name="is_prebook" value="1" id="is-prebook-checkbox">
-          <span>Enable Pre-Booking Mode (Customers pay advance now, balance when in stock)</span>
-        </label>
-        <div class="field hidden mt-8" id="prebook-advance-wrap">
-          <label for="prebook_advance_amount">Advance Booking Amount To Pay Now (&#8377;) *</label>
-          <input
-            id="prebook_advance_amount"
-            type="number"
-            step="0.01"
-            min="1"
-            name="prebook_advance_amount"
-            placeholder="e.g., 250 (must be less than Total Car Amount)"
-            class="input"
-          >
-        </div>
-      </div>
-
-      <div class="form-grid-3 mt-12">
-        <div class="field">
-          <label for="series">Series</label>
-          <input id="series" type="text" name="series" value="Mainline" class="input">
-        </div>
-        <div class="field">
-          <label for="year">Year</label>
-          <input id="year" type="number" min="1968" max="2030" name="year" value="2025" class="input">
-        </div>
-        <div class="field">
-          <label for="color">Color</label>
-          <input id="color" type="text" name="color" placeholder="Laguna Seca Blue" class="input">
-        </div>
-      </div>
-
-      <div class="form-grid">
-        <div class="field">
-          <label for="product_images">Car Photos (Up to {{ max_images }}: PNG/JPG/WEBP)</label>
-          <input id="product_images" type="file" name="product_images" accept=".png,.jpg,.jpeg,.webp" multiple class="input file-input">
-        </div>
-        <div class="field">
-          <label for="product_videos">Car Videos (Up to {{ max_videos }}: MP4/WEBM/MOV)</label>
-          <input id="product_videos" type="file" name="product_videos" accept=".mp4,.webm,.mov" multiple class="input file-input">
-        </div>
-      </div>
-
-      <div class="field">
-        <label for="description">Full Product Description</label>
-        <textarea id="description" name="description" rows="2" placeholder="Full collector description, card condition, Real Riders, blister status..." class="input"></textarea>
-      </div>
-
-      <button type="submit" class="btn btn-primary">Add Product to Store</button>
     </form>
   </section>
 </div>

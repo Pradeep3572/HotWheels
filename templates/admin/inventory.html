@@ -94,10 +94,13 @@
                       </div>
                     </td>
                     <td>
-                      <span>{{ car.category }}</span>
-                      <div><span class="cond-pill">{{ car.condition }}</span></div>
+                      <span>{{ car.category }} &middot; {{ car.scale or '1:64' }}</span>
+                      <div class="car-badges-row mt-4">
+                        <span class="cond-pill">{{ car.condition }}</span>
+                        <span class="spec-chip">{{ car.packaging_format or 'Standard' }}</span>
+                      </div>
                       {% if car.is_prebook %}
-                        <div class="text-warn small">Pre-Book (Adv &#8377;{{ "%.0f"|format(car.prebook_advance_amount) }})</div>
+                        <div class="text-warn small mt-4">Pre-Book (Adv &#8377;{{ "%.0f"|format(car.prebook_advance_amount) }})</div>
                       {% endif %}
                     </td>
                     <td>
@@ -105,7 +108,12 @@
                         {{ car.availability.label }} ({{ car.quantity }})
                       </span>
                     </td>
-                    <td><strong>&#8377;{{ "%.2f"|format(car.price) }}</strong></td>
+                    <td>
+                      <strong>&#8377;{{ "%.2f"|format(car.price) }}</strong>
+                      {% if car.cost_price %}
+                        <div class="muted small">Cost: &#8377;{{ "%.2f"|format(car.cost_price) }}</div>
+                      {% endif %}
+                    </td>
                     <td class="muted small">{{ car.photo_count }}/8 photos &middot; {{ car.video_count }}/2 videos</td>
                     <td>
                       <div class="car-card-actions">

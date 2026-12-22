@@ -17,9 +17,6 @@
       {% set first_img = images[0] %}
       <img src="{{ first_img.media_url }}" alt="{{ product.car_name }}" id="pdp-main-img">
       <video id="pdp-main-video" class="hidden" controls playsinline preload="metadata"></video>
-      <span class="cond-tag {% if product.condition == 'Sealed' %}cond-sealed{% else %}cond-open{% endif %}">
-        {{ product.condition }}
-      </span>
       {% if product.is_prebook %}
         <span class="prebook-tag">PRE-BOOKING</span>
       {% endif %}
@@ -66,6 +63,15 @@
 
     <h1 class="pdp-title">{{ product.car_name }}</h1>
 
+    <div class="car-badges-row mb-12">
+      <span class="cond-pill {% if product.condition == 'Sealed' %}cond-pill-sealed{% else %}cond-pill-open{% endif %}">{{ product.condition }}</span>
+      <span class="spec-chip">Scale {{ product.scale or '1:64' }}</span>
+      <span class="spec-chip">{{ product.packaging_format or 'Standard' }}</span>
+      {% if product.model_number %}
+        <span class="spec-chip">#{{ product.model_number }}</span>
+      {% endif %}
+    </div>
+
     {% if product.is_prebook %}
       <div class="prebook-box">
         <div class="prebook-head">PRE-BOOKING OPEN {% if product.prebook_in_stock %}(SHIPMENT IN STOCK){% endif %}</div>
@@ -88,21 +94,31 @@
         </p>
       </div>
     {% else %}
-      <div class="pdp-price">&#8377;{{ "%.2f"|format(product.price) }}</div>
+      <div class="pdp-price-row mb-12">
+        <div class="pdp-price">&#8377;{{ "%.2f"|format(product.price) }}</div>
+        {% if product.mrp and product.mrp > product.price %}
+          <span class="mrp-strike">&#8377;{{ "%.2f"|format(product.mrp) }}</span>
+        {% endif %}
+      </div>
     {% endif %}
 
     <div class="pdp-desc-box">
       <h3>Product Description</h3>
-      <p>{{ product.description or 'Authentic 1:64 scale Hot Wheels diecast collectible inspected for collector quality.' }}</p>
+      <p>{{ product.description or 'Authentic diecast collectible inspected for collector quality.' }}</p>
     </div>
 
     <div class="pdp-specs">
       <h3>Specifications</h3>
       <table class="spec-table">
         <tbody>
-          <tr><th>Brand / Make</th><td>Hot Wheels (1:64 Diecast)</td></tr>
+          <tr><th>Brand / Make</th><td>Hot Wheels Diecast</td></tr>
           <tr><th>Category</th><td>{{ product.category }}</td></tr>
+          <tr><th>Scale</th><td>{{ product.scale or '1:64' }}</td></tr>
+          <tr><th>Packaging Format</th><td>{{ product.packaging_format or 'Standard' }}</td></tr>
           <tr><th>Condition</th><td>{{ product.condition }}</td></tr>
+          {% if product.model_number %}
+            <tr><th>Model Number</th><td>{{ product.model_number }}</td></tr>
+          {% endif %}
           <tr><th>Series</th><td>{{ product.series }}</td></tr>
           <tr><th>Release Year</th><td>{{ product.year }}</td></tr>
           <tr><th>Color / Finish</th><td>{{ product.color }}</td></tr>
@@ -151,16 +167,19 @@
           <a href="{{ url_for('product_detail', product_id=car.id) }}" target="_blank" rel="noopener" class="car-thumb-link">
             <div class="car-thumb">
               <img src="{{ car.image_url or url_for('car_art_svg', product_id=car.id) }}" alt="{{ car.car_name }}" loading="lazy">
-              <span class="cond-tag {% if car.condition == 'Sealed' %}cond-sealed{% else %}cond-open{% endif %}">{{ car.condition }}</span>
             </div>
           </a>
           <div class="car-body">
             <h3 class="car-title">
               <a href="{{ url_for('product_detail', product_id=car.id) }}" target="_blank" rel="noopener">{{ car.car_name }}</a>
             </h3>
+            <div class="car-badges-row">
+              <span class="cond-pill">{{ car.condition }}</span>
+              <span class="spec-chip">{{ car.scale or '1:64' }}</span>
+            </div>
             <div class="car-footer">
               <div class="price-tag">&#8377;{{ "%.2f"|format(car.pricing.payable_unit_price) }}</div>
-              <a href="{{ url_for('product_detail', product_id=car.id) }}" target="_blank" rel="noopener" class="btn btn-outline btn-sm">View Details &#8599;</a>
+              <a href="{{ url_for('product_detail', product_id=car.id) }}" target="_blank" rel="noopener" class="btn btn-outline btn-sm">View &#8599;</a>
             </div>
           </div>
         </article>

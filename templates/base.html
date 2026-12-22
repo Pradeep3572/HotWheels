@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>{% block title %}HotWheels Vault — Collector Diecast Store{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
@@ -18,20 +18,20 @@
       </a>
 
       <nav class="nav-links">
-        <a href="{{ url_for('index') }}" class="nav-link {% if request.endpoint == 'index' %}active{% endif %}">Browse Cars</a>
+        <a href="{{ url_for('index') }}" class="nav-link desktop-only {% if request.endpoint == 'index' %}active{% endif %}">Browse Cars</a>
         <a href="{{ url_for('cart_view') }}" class="nav-link cart-pill {% if request.endpoint == 'cart_view' %}active{% endif %}">
           Cart <span class="badge-count" id="nav-cart-count">{{ cart_count }}</span>
         </a>
 
         {% if current_role == 'buyer' %}
-          <a href="{{ url_for('buyer_orders') }}" class="nav-link {% if request.endpoint == 'buyer_orders' %}active{% endif %}">My Orders</a>
-          <span class="user-chip" title="{{ current_user_email }}">{{ current_user_email }}</span>
+          <a href="{{ url_for('buyer_orders') }}" class="nav-link desktop-only {% if request.endpoint == 'buyer_orders' %}active{% endif %}">My Orders</a>
+          <span class="user-chip desktop-only" title="{{ current_user_email }}">{{ current_user_email }}</span>
           <form method="post" action="{{ url_for('logout') }}" class="inline-form">
             <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
             <button type="submit" class="btn btn-ghost btn-sm">Logout</button>
           </form>
         {% elif current_role == 'admin' %}
-          <a href="{{ url_for('admin_dashboard') }}" class="nav-link admin-pill {% if request.endpoint == 'admin_dashboard' %}active{% endif %}">Admin Panel</a>
+          <a href="{{ url_for('admin_dashboard') }}" class="nav-link admin-pill {% if request.endpoint and request.endpoint.startswith('admin_') %}active{% endif %}">Admin Panel</a>
           <form method="post" action="{{ url_for('logout') }}" class="inline-form">
             <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
             <button type="submit" class="btn btn-ghost btn-sm">Logout</button>
@@ -60,13 +60,67 @@
   <footer class="site-footer">
     <div class="container footer-inner">
       <div>
-        <strong>HotWheels Vault</strong> &middot; Sealed &amp; Open Piece 1:64 Diecast Collectibles
+        <strong>HotWheels Vault</strong> &middot; Sealed &amp; Open Piece Diecast Collectibles
       </div>
       <div class="footer-meta">
-        <span>Free browsing &amp; cart &middot; Gmail sign-in at checkout &middot; Direct UPI payment</span>
+        <span>Free browsing &amp; cart &middot; Gmail sign-in at checkout &middot; Direct UPI</span>
       </div>
     </div>
   </footer>
+
+  <!-- Mobile-First Fixed Bottom Navigation -->
+  <nav class="mobile-bottom-nav" aria-label="Mobile Navigation">
+    {% if current_role == 'admin' and request.endpoint and request.endpoint.startswith('admin_') %}
+      <a href="{{ url_for('admin_dashboard') }}" class="bnav-item {% if request.endpoint == 'admin_dashboard' %}active{% endif %}">
+        <span class="bnav-icon">&#9889;</span>
+        <span>Drop</span>
+      </a>
+      <a href="{{ url_for('admin_inventory') }}" class="bnav-item {% if request.endpoint in ('admin_inventory', 'admin_edit_product') %}active{% endif %}">
+        <span class="bnav-icon">&#128663;</span>
+        <span>Garage</span>
+      </a>
+      <a href="{{ url_for('admin_transactions') }}" class="bnav-item {% if request.endpoint == 'admin_transactions' %}active{% endif %}">
+        <span class="bnav-icon">&#128230;</span>
+        <span>Orders</span>
+      </a>
+      <a href="{{ url_for('admin_prebookings') }}" class="bnav-item {% if request.endpoint == 'admin_prebookings' %}active{% endif %}">
+        <span class="bnav-icon">&#9203;</span>
+        <span>Pre-Book</span>
+      </a>
+      <a href="{{ url_for('admin_revenue') }}" class="bnav-item {% if request.endpoint == 'admin_revenue' %}active{% endif %}">
+        <span class="bnav-icon">&#128202;</span>
+        <span>Revenue</span>
+      </a>
+    {% else %}
+      <a href="{{ url_for('index') }}" class="bnav-item {% if request.endpoint == 'index' and request.args.get('type') != 'prebook' %}active{% endif %}">
+        <span class="bnav-icon">&#127968;</span>
+        <span>Shop</span>
+      </a>
+      <a href="{{ url_for('index', type='prebook') }}" class="bnav-item {% if request.endpoint == 'index' and request.args.get('type') == 'prebook' %}active{% endif %}">
+        <span class="bnav-icon">&#9889;</span>
+        <span>Pre-Book</span>
+      </a>
+      <a href="{{ url_for('cart_view') }}" class="bnav-item {% if request.endpoint == 'cart_view' %}active{% endif %}">
+        <span class="bnav-icon">&#128722;{% if cart_count %}<em class="bnav-badge">{{ cart_count }}</em>{% endif %}</span>
+        <span>Cart</span>
+      </a>
+      <a href="{{ url_for('buyer_orders') if current_role == 'buyer' else url_for('login', next='/orders') }}" class="bnav-item {% if request.endpoint in ('buyer_orders', 'buyer_order_detail') %}active{% endif %}">
+        <span class="bnav-icon">&#128230;</span>
+        <span>Orders</span>
+      </a>
+      {% if current_role == 'admin' %}
+        <a href="{{ url_for('admin_dashboard') }}" class="bnav-item">
+          <span class="bnav-icon">&#9881;</span>
+          <span>Admin</span>
+        </a>
+      {% else %}
+        <a href="{{ url_for('login') }}" class="bnav-item {% if request.endpoint == 'login' %}active{% endif %}">
+          <span class="bnav-icon">&#128100;</span>
+          <span>{{ 'Account' if current_role == 'buyer' else 'Sign In' }}</span>
+        </a>
+      {% endif %}
+    {% endif %}
+  </nav>
 
   <script src="{{ url_for('static', filename='js/main.js') }}"></script>
   {% block scripts %}{% endblock %}

@@ -7,7 +7,7 @@
 <div class="page-head">
   <div>
     <h2>Update Product: {{ product.car_name }}</h2>
-    <p class="muted small">Edit pricing, stock, pre-booking options, description, and manage up to {{ max_images }} photos &amp; {{ max_videos }} videos.</p>
+    <p class="muted small">Edit pricing, cost price, packaging, scale, condition, pre-booking options, and manage up to {{ max_images }} photos &amp; {{ max_videos }} videos.</p>
   </div>
   <div class="car-card-actions">
     <a href="{{ url_for('product_detail', product_id=product.id) }}" target="_blank" rel="noopener" class="btn btn-outline btn-sm">View Product Page &#8599;</a>
@@ -16,10 +16,203 @@
 </div>
 
 <div class="admin-top-grid">
+  <!-- Edit Form -->
+  <section class="card drop-card">
+    <h3>Edit Car Details &amp; Upload Media</h3>
+    <form method="post" action="{{ url_for('admin_edit_product', product_id=product.id) }}" enctype="multipart/form-data" class="stack-form">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+
+      <div class="form-grid">
+        <div class="field">
+          <label class="field-cap" for="car_name">MODEL NAME *</label>
+          <input id="car_name" type="text" name="car_name" value="{{ product.car_name }}" required class="input input-dark">
+        </div>
+        <div class="field">
+          <label class="field-cap" for="category">CATEGORY *</label>
+          <select id="category" name="category" class="input input-dark" data-custom-toggle="custom-cat-wrap">
+            {% for cat in categories %}
+              <option value="{{ cat }}" {% if product.category == cat %}selected{% endif %}>{{ cat }}</option>
+            {% endfor %}
+            <option value="__custom__">+ Custom Category...</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="field hidden" id="custom-cat-wrap">
+        <label class="field-cap" for="custom_category">CUSTOM CATEGORY NAME</label>
+        <input id="custom_category" type="text" name="custom_category" placeholder="e.g., Ferrari, Classics" class="input input-dark">
+      </div>
+
+      <div class="selector-box">
+        <div class="selector-head">PACKAGING FORMAT</div>
+        <div class="pill-grid">
+          {% set cur_pkg = product.packaging_format or 'Standard' %}
+          {% for pkg in packaging_formats %}
+            <label class="pill-option">
+              <input type="radio" name="packaging_format" value="{{ pkg }}" {% if cur_pkg == pkg %}checked{% endif %}>
+              <span class="pill-face">
+                {% if pkg == 'Box' %}&#128230; {% elif pkg == 'Blister' %}&#127991; {% elif pkg == 'Acrylic' %}&#128142; {% elif pkg == 'Both (Box+Blister)' %}&#9889; {% endif %}
+                {{ pkg|upper }}
+              </span>
+            </label>
+          {% endfor %}
+        </div>
+      </div>
+
+      {% set cur_scale = product.scale or '1:64' %}
+      {% set is_custom_scale = cur_scale not in ('1:64', '1:43', '1:18', '1:24') %}
+      <div class="field">
+        <label class="field-cap">SCALE</label>
+        <button type="button" class="sheet-trigger" data-open-sheet="edit-scale-sheet">
+          <span id="edit-scale-label">{{ cur_scale }}</span>
+          <span class="muted">&#9662;</span>
+        </button>
+
+        <div class="sheet-backdrop hidden" id="edit-scale-sheet" role="dialog" aria-label="Select Scale">
+          <div class="sheet-card">
+            <div class="sheet-head">
+              <strong>Select Scale</strong>
+              <button type="button" class="btn btn-ghost btn-xs" data-close-sheet="edit-scale-sheet">Done</button>
+            </div>
+            <div class="sheet-list">
+              {% for sc in car_scales %}
+                <label class="sheet-row">
+                  <span>{{ sc }}</span>
+                  <input
+                    type="radio"
+                    name="scale"
+                    value="{{ sc }}"
+                    data-scale-target="edit-scale-label"
+                    data-custom-scale="edit-custom-scale-wrap"
+                    {% if (sc == cur_scale) or (sc == 'Other' and is_custom_scale) %}checked{% endif %}
+                  >
+                  <span class="sheet-radio-dot"></span>
+                </label>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+
+        <div class="field {% if not is_custom_scale %}hidden{% endif %} mt-8" id="edit-custom-scale-wrap">
+          <input type="text" name="custom_scale" value="{{ cur_scale if is_custom_scale else '' }}" placeholder="Enter custom scale" class="input input-dark">
+        </div>
+      </div>
+
+      <div class="selector-box">
+        <div class="selector-head">CONDITION</div>
+        <div class="pill-grid pill-grid-2">
+          {% for cond in conditions %}
+            <label class="pill-option">
+              <input type="radio" name="condition" value="{{ cond }}" {% if product.condition == cond %}checked{% endif %}>
+              <span class="pill-face">{{ 'New / Sealed' if cond == 'Sealed' else 'Open Piece' }}</span>
+            </label>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label class="field-cap" for="model_number">MODEL NUMBER</label>
+          <input id="model_number" type="text" name="model_number" value="{{ product.model_number or '' }}" placeholder="e.g., MGT00123" class="input input-dark">
+        </div>
+        <div class="field">
+          <label class="field-cap" for="mrp">MRP (&#8377;)</label>
+          <input id="mrp" type="number" step="0.01" min="0" name="mrp" value="{{ '%.2f'|format(product.mrp or 0) }}" class="input input-dark">
+        </div>
+      </div>
+
+      <div class="form-grid-3">
+        <div class="field">
+          <label class="field-cap accent-cap" for="price">YOUR PRICE (&#8377;) *</label>
+          <input id="price" type="number" step="0.01" min="0" name="price" value="{{ '%.2f'|format(product.price) }}" required class="input input-dark input-profit-sell">
+        </div>
+        <div class="field">
+          <label class="field-cap" for="cost_price">COST PRICE (&#8377;)</label>
+          <input id="cost_price" type="number" step="0.01" min="0" name="cost_price" value="{{ '%.2f'|format(product.cost_price or 0) }}" class="input input-dark input-profit-cost">
+        </div>
+        <div class="field">
+          <label class="field-cap" for="quantity">STOCK COUNT *</label>
+          <input id="quantity" type="number" min="0" name="quantity" value="{{ product.quantity }}" required class="input input-dark">
+        </div>
+      </div>
+
+      <div class="prebook-admin-toggle">
+        <label class="checkbox-label">
+          <input type="checkbox" name="is_prebook" value="1" id="is-prebook-checkbox" {% if product.is_prebook %}checked{% endif %}>
+          <span>Enable Pre-Booking Mode (Customers pay advance now, balance when in stock)</span>
+        </label>
+        <div class="form-grid mt-8 {% if not product.is_prebook %}hidden{% endif %}" id="prebook-advance-wrap">
+          <div class="field">
+            <label class="field-cap" for="prebook_advance_amount">ADVANCE BOOKING AMOUNT (&#8377;) *</label>
+            <input
+              id="prebook_advance_amount"
+              type="number"
+              step="0.01"
+              min="1"
+              name="prebook_advance_amount"
+              value="{{ '%.2f'|format(product.prebook_advance_amount) if product.prebook_advance_amount else '' }}"
+              class="input input-dark"
+            >
+          </div>
+          <div class="field">
+            <label class="field-cap" for="prebook_total_slots">TOTAL PRE-BOOK ALLOCATION</label>
+            <input
+              id="prebook_total_slots"
+              type="number"
+              min="0"
+              name="prebook_total_slots"
+              value="{{ product.prebook_total_slots or product.quantity }}"
+              class="input input-dark"
+            >
+          </div>
+        </div>
+        {% if product.is_prebook %}
+          <label class="checkbox-label mt-8">
+            <input type="checkbox" name="prebook_in_stock" value="1" {% if product.prebook_in_stock %}checked{% endif %}>
+            <span>Shipment Arrived / In Stock</span>
+          </label>
+        {% endif %}
+      </div>
+
+      <div class="form-grid-3 mt-12">
+        <div class="field">
+          <label class="field-cap" for="series">SERIES</label>
+          <input id="series" type="text" name="series" value="{{ product.series }}" class="input input-dark">
+        </div>
+        <div class="field">
+          <label class="field-cap" for="year">YEAR</label>
+          <input id="year" type="number" min="1968" max="2030" name="year" value="{{ product.year }}" class="input input-dark">
+        </div>
+        <div class="field">
+          <label class="field-cap" for="color">COLOR</label>
+          <input id="color" type="text" name="color" value="{{ product.color }}" class="input input-dark">
+        </div>
+      </div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label class="field-cap" for="product_images">ADD PHOTOS (UP TO {{ max_images }} TOTAL)</label>
+          <input id="product_images" type="file" name="product_images" accept=".png,.jpg,.jpeg,.webp" multiple class="input input-dark file-input">
+        </div>
+        <div class="field">
+          <label class="field-cap" for="product_videos">ADD VIDEOS (UP TO {{ max_videos }} TOTAL)</label>
+          <input id="product_videos" type="file" name="product_videos" accept=".mp4,.webm,.mov" multiple class="input input-dark file-input">
+        </div>
+      </div>
+
+      <div class="field">
+        <label class="field-cap" for="description">FULL PRODUCT DESCRIPTION</label>
+        <textarea id="description" name="description" rows="3" class="input input-dark">{{ product.description }}</textarea>
+      </div>
+
+      <button type="submit" class="btn btn-drop btn-block">Save Product Changes</button>
+    </form>
+  </section>
+
   <!-- Existing Media Gallery Manager -->
   <section class="card">
     <h3>Current Photos ({{ images|length }}/{{ max_images }}) &amp; Videos ({{ videos|length }}/{{ max_videos }})</h3>
-    <p class="muted small mb-12">Remove individual photos or videos below, or upload new ones on the right.</p>
+    <p class="muted small mb-12">Remove individual photos or videos below, or upload new ones on the form.</p>
 
     <div class="edit-media-grid">
       {% for img in images %}
@@ -46,125 +239,6 @@
     {% if not images and not videos %}
       <p class="muted small">No custom media uploaded yet.</p>
     {% endif %}
-  </section>
-
-  <!-- Edit Form (mirrors Add Product form) -->
-  <section class="card">
-    <h3>Edit Car Details &amp; Upload Media</h3>
-    <form method="post" action="{{ url_for('admin_edit_product', product_id=product.id) }}" enctype="multipart/form-data" class="stack-form">
-      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-
-      <div class="form-grid">
-        <div class="field">
-          <label for="car_name">Car Name *</label>
-          <input id="car_name" type="text" name="car_name" value="{{ product.car_name }}" required class="input">
-        </div>
-        <div class="field">
-          <label for="category">Category *</label>
-          <select id="category" name="category" class="input" data-custom-toggle="custom-cat-wrap">
-            {% for cat in categories %}
-              <option value="{{ cat }}" {% if product.category == cat %}selected{% endif %}>{{ cat }}</option>
-            {% endfor %}
-            <option value="__custom__">+ Custom Category...</option>
-          </select>
-        </div>
-      </div>
-
-      <div class="field hidden" id="custom-cat-wrap">
-        <label for="custom_category">Custom Category Name</label>
-        <input id="custom_category" type="text" name="custom_category" placeholder="e.g., Ferrari, Classics" class="input">
-      </div>
-
-      <div class="form-grid-3">
-        <div class="field">
-          <label for="condition">Condition *</label>
-          <select id="condition" name="condition" class="input" required>
-            {% for cond in conditions %}
-              <option value="{{ cond }}" {% if product.condition == cond %}selected{% endif %}>{{ cond }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div class="field">
-          <label for="price">Total Car Amount (&#8377;) *</label>
-          <input id="price" type="number" step="0.01" min="0" name="price" value="{{ '%.2f'|format(product.price) }}" required class="input">
-        </div>
-        <div class="field">
-          <label for="quantity">Available Stock / Slots *</label>
-          <input id="quantity" type="number" min="0" name="quantity" value="{{ product.quantity }}" required class="input">
-        </div>
-      </div>
-
-      <div class="prebook-admin-toggle">
-        <label class="checkbox-label">
-          <input type="checkbox" name="is_prebook" value="1" id="is-prebook-checkbox" {% if product.is_prebook %}checked{% endif %}>
-          <span>Enable Pre-Booking Mode (Customers pay advance now, balance when in stock)</span>
-        </label>
-        <div class="form-grid mt-8 {% if not product.is_prebook %}hidden{% endif %}" id="prebook-advance-wrap">
-          <div class="field">
-            <label for="prebook_advance_amount">Advance Booking Amount (&#8377;) *</label>
-            <input
-              id="prebook_advance_amount"
-              type="number"
-              step="0.01"
-              min="1"
-              name="prebook_advance_amount"
-              value="{{ '%.2f'|format(product.prebook_advance_amount) if product.prebook_advance_amount else '' }}"
-              class="input"
-            >
-          </div>
-          <div class="field">
-            <label for="prebook_total_slots">Total Pre-Book Allocation</label>
-            <input
-              id="prebook_total_slots"
-              type="number"
-              min="0"
-              name="prebook_total_slots"
-              value="{{ product.prebook_total_slots or product.quantity }}"
-              class="input"
-            >
-          </div>
-        </div>
-        {% if product.is_prebook %}
-          <label class="checkbox-label mt-8">
-            <input type="checkbox" name="prebook_in_stock" value="1" {% if product.prebook_in_stock %}checked{% endif %}>
-            <span>Shipment Arrived / In Stock</span>
-          </label>
-        {% endif %}
-      </div>
-
-      <div class="form-grid-3 mt-12">
-        <div class="field">
-          <label for="series">Series</label>
-          <input id="series" type="text" name="series" value="{{ product.series }}" class="input">
-        </div>
-        <div class="field">
-          <label for="year">Year</label>
-          <input id="year" type="number" min="1968" max="2030" name="year" value="{{ product.year }}" class="input">
-        </div>
-        <div class="field">
-          <label for="color">Color</label>
-          <input id="color" type="text" name="color" value="{{ product.color }}" class="input">
-        </div>
-      </div>
-
-      <div class="form-grid">
-        <div class="field">
-          <label for="product_images">Add More Photos (Up to {{ max_images }} total)</label>
-          <input id="product_images" type="file" name="product_images" accept=".png,.jpg,.jpeg,.webp" multiple class="input file-input">
-        </div>
-        <div class="field">
-          <label for="product_videos">Add More Videos (Up to {{ max_videos }} total)</label>
-          <input id="product_videos" type="file" name="product_videos" accept=".mp4,.webm,.mov" multiple class="input file-input">
-        </div>
-      </div>
-
-      <div class="field">
-        <label for="description">Full Product Description</label>
-        <textarea id="description" name="description" rows="3" class="input">{{ product.description }}</textarea>
-      </div>
-
-      <button type="submit" class="btn btn-primary">Save Product Changes</button>
-    </form>
   </section>
 </div>
 {% endblock %}

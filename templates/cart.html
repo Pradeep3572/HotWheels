@@ -5,83 +5,72 @@
 <div class="page-head">
   <div>
     <h1>Your Garage Cart</h1>
-    <p class="muted">Adding to cart is free. Sign in with a real (non-temporary) Gmail account when checking out.</p>
+    <p class="muted">Adding to cart is free. Sign in with a real (non-temporary) Gmail account at checkout.</p>
   </div>
-  <a href="{{ url_for('index') }}" class="btn btn-outline">Continue Browsing</a>
+  <a href="{{ url_for('index') }}" class="btn btn-outline btn-sm">Continue Browsing</a>
 </div>
 
 {% if items %}
   <div class="cart-layout">
-    <div class="card cart-items-card">
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Car</th>
-              <th>Condition</th>
-              <th>Availability</th>
-              <th>Payable Now</th>
-              <th>Quantity</th>
-              <th>Line Total</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for entry in items %}
-              {% set car = entry.product %}
-              <tr>
-                <td>
-                  <div class="cart-item-info">
-                    <img src="{{ car.image_url or url_for('car_art_svg', product_id=car.id) }}" alt="{{ car.car_name }}" class="mini-thumb">
-                    <div>
-                      <a href="{{ url_for('product_detail', product_id=car.id) }}" target="_blank" rel="noopener">
-                        <strong>{{ car.car_name }}</strong>
-                      </a>
-                      <div class="muted small">{{ car.category }} &middot; {{ car.series }}</div>
-                      {% if entry.is_prebook %}
-                        <div class="text-warn small">Pre-Book Advance (Total: &#8377;{{ "%.2f"|format(entry.full_unit_price) }} | Balance later: &#8377;{{ "%.2f"|format(entry.balance_due) }})</div>
-                      {% endif %}
-                      {% if not entry.stock_ok %}
-                        <div class="text-danger small">Only {{ car.quantity }} available right now!</div>
-                      {% endif %}
-                    </div>
-                  </div>
-                </td>
-                <td><span class="cond-pill">{{ car.condition }}</span></td>
-                <td>
-                  <span class="avail-badge avail-{{ entry.availability.tier }}">
-                    {{ entry.availability.label }} ({{ car.quantity }})
-                  </span>
-                </td>
-                <td>&#8377;{{ "%.2f"|format(entry.unit_payable) }}</td>
-                <td>
-                  <form method="post" action="{{ url_for('cart_update') }}" class="qty-form">
-                    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-                    <input type="hidden" name="product_id" value="{{ car.id }}">
-                    <input
-                      type="number"
-                      name="quantity"
-                      min="0"
-                      max="{{ car.quantity }}"
-                      value="{{ entry.requested_qty }}"
-                      class="input qty-input"
-                    >
-                    <button type="submit" class="btn btn-ghost btn-sm">Update</button>
-                  </form>
-                </td>
-                <td><strong>&#8377;{{ "%.2f"|format(entry.line_total) }}</strong></td>
-                <td>
-                  <form method="post" action="{{ url_for('cart_remove') }}">
-                    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-                    <input type="hidden" name="product_id" value="{{ car.id }}">
-                    <button type="submit" class="btn btn-danger-ghost btn-sm">Remove</button>
-                  </form>
-                </td>
-              </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
+    <div class="cart-cards-stack">
+      {% for entry in items %}
+        {% set car = entry.product %}
+        <article class="card cart-item-card">
+          <div class="cart-item-top">
+            <a href="{{ url_for('product_detail', product_id=car.id) }}" target="_blank" rel="noopener" class="cart-thumb-wrap">
+              <img src="{{ car.image_url or url_for('car_art_svg', product_id=car.id) }}" alt="{{ car.car_name }}" class="cart-thumb-img">
+            </a>
+            <div class="cart-item-details">
+              <div class="cart-item-title-row">
+                <a href="{{ url_for('product_detail', product_id=car.id) }}" target="_blank" rel="noopener" class="cart-car-title">
+                  {{ car.car_name }}
+                </a>
+                <strong class="price-tag">&#8377;{{ "%.2f"|format(entry.line_total) }}</strong>
+              </div>
+              <div class="muted small">{{ car.category }} &middot; {{ car.series }} &middot; {{ car.scale or '1:64' }} &middot; {{ car.packaging_format or 'Standard' }}</div>
+              <div class="car-badges-row mt-4">
+                <span class="cond-pill {% if car.condition == 'Sealed' %}cond-pill-sealed{% else %}cond-pill-open{% endif %}">{{ car.condition }}</span>
+                <span class="avail-badge avail-{{ entry.availability.tier }}">
+                  {{ entry.availability.label }} ({{ car.quantity }})
+                </span>
+                <span class="muted small">&#8377;{{ "%.2f"|format(entry.unit_payable) }} each</span>
+              </div>
+              {% if entry.is_prebook %}
+                <div class="text-warn small mt-4">
+                  Pre-Book Advance (Total: &#8377;{{ "%.2f"|format(entry.full_unit_price) }} | Balance later: &#8377;{{ "%.2f"|format(entry.balance_due) }})
+                </div>
+              {% endif %}
+              {% if not entry.stock_ok %}
+                <div class="text-danger small mt-4">Only {{ car.quantity }} available right now!</div>
+              {% endif %}
+            </div>
+          </div>
+
+          <div class="cart-item-actions">
+            <form method="post" action="{{ url_for('cart_update') }}" class="qty-form">
+              <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="product_id" value="{{ car.id }}">
+              <label class="muted small" for="qty-{{ car.id }}">Qty:</label>
+              <input
+                id="qty-{{ car.id }}"
+                type="number"
+                name="quantity"
+                min="0"
+                max="{{ car.quantity }}"
+                value="{{ entry.requested_qty }}"
+                class="input qty-input"
+              >
+              <button type="submit" class="btn btn-ghost btn-sm">Update</button>
+            </form>
+
+            <form method="post" action="{{ url_for('cart_remove') }}">
+              <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="product_id" value="{{ car.id }}">
+              <button type="submit" class="btn btn-danger-ghost btn-sm">Remove</button>
+            </form>
+          </div>
+        </article>
+      {% endfor %}
 
       <div class="cart-actions-bar">
         <form method="post" action="{{ url_for('cart_clear') }}">

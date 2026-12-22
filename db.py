@@ -22,6 +22,16 @@ DEFAULT_CATEGORIES = [
 
 CAR_CONDITIONS = ("Sealed", "Open Piece")
 
+PACKAGING_FORMATS = (
+    "Standard",
+    "Box",
+    "Blister",
+    "Acrylic",
+    "Both (Box+Blister)",
+)
+
+CAR_SCALES = ("1:64", "1:43", "1:18", "1:24", "Other")
+
 ORDER_STATUSES = (
     "Pending Verification",
     "Hold",
@@ -99,6 +109,11 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
                 car_name TEXT NOT NULL,
                 category TEXT NOT NULL,
                 condition TEXT NOT NULL CHECK (condition IN ('Sealed', 'Open Piece')),
+                packaging_format TEXT NOT NULL DEFAULT 'Standard',
+                scale TEXT NOT NULL DEFAULT '1:64',
+                model_number TEXT NOT NULL DEFAULT '',
+                mrp REAL NOT NULL DEFAULT 0 CHECK (mrp >= 0),
+                cost_price REAL NOT NULL DEFAULT 0 CHECK (cost_price >= 0),
                 price REAL NOT NULL CHECK (price >= 0),
                 quantity INTEGER NOT NULL CHECK (quantity >= 0),
                 series TEXT NOT NULL DEFAULT 'Mainline',
@@ -162,6 +177,10 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
                 car_name TEXT NOT NULL,
                 category TEXT NOT NULL,
                 condition TEXT NOT NULL,
+                packaging_format TEXT NOT NULL DEFAULT 'Standard',
+                scale TEXT NOT NULL DEFAULT '1:64',
+                cost_unit_price REAL NOT NULL DEFAULT 0,
+                cost_line_total REAL NOT NULL DEFAULT 0,
                 unit_price REAL NOT NULL,
                 quantity INTEGER NOT NULL CHECK (quantity > 0),
                 line_total REAL NOT NULL,
@@ -194,6 +213,11 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
 
         # Safe additive migrations for existing DB files
         _ensure_column(conn, "users", "canonical_email", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "products", "packaging_format", "TEXT NOT NULL DEFAULT 'Standard'")
+        _ensure_column(conn, "products", "scale", "TEXT NOT NULL DEFAULT '1:64'")
+        _ensure_column(conn, "products", "model_number", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "products", "mrp", "REAL NOT NULL DEFAULT 0")
+        _ensure_column(conn, "products", "cost_price", "REAL NOT NULL DEFAULT 0")
         _ensure_column(conn, "products", "is_prebook", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "products", "prebook_total_slots", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "products", "prebook_advance_amount", "REAL NOT NULL DEFAULT 0")
@@ -209,6 +233,10 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
         _ensure_column(conn, "orders", "balance_receipt_filename", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "orders", "balance_status", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "orders", "balance_paid_at", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "order_items", "packaging_format", "TEXT NOT NULL DEFAULT 'Standard'")
+        _ensure_column(conn, "order_items", "scale", "TEXT NOT NULL DEFAULT '1:64'")
+        _ensure_column(conn, "order_items", "cost_unit_price", "REAL NOT NULL DEFAULT 0")
+        _ensure_column(conn, "order_items", "cost_line_total", "REAL NOT NULL DEFAULT 0")
         _ensure_column(conn, "order_items", "is_prebook", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "order_items", "full_unit_price", "REAL NOT NULL DEFAULT 0")
         _ensure_column(conn, "order_items", "full_line_total", "REAL NOT NULL DEFAULT 0")

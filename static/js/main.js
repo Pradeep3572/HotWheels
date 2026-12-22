@@ -90,6 +90,66 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
+  // Scale bottom-sheet / modal selector (Image 3 reference UI)
+  document.querySelectorAll("[data-open-sheet]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.getAttribute("data-open-sheet");
+      const sheet = document.getElementById(id);
+      if (sheet) sheet.classList.remove("hidden");
+    });
+  });
+
+  document.querySelectorAll("[data-close-sheet]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.getAttribute("data-close-sheet");
+      const sheet = document.getElementById(id);
+      if (sheet) sheet.classList.add("hidden");
+    });
+  });
+
+  document.querySelectorAll(".sheet-backdrop").forEach((backdrop) => {
+    backdrop.addEventListener("click", (e) => {
+      if (e.target === backdrop) backdrop.classList.add("hidden");
+    });
+  });
+
+  document.querySelectorAll("input[name='scale'][data-scale-target]").forEach((radio) => {
+    radio.addEventListener("change", () => {
+      const lbl = document.getElementById(radio.getAttribute("data-scale-target"));
+      const customWrap = document.getElementById(radio.getAttribute("data-custom-scale"));
+      if (lbl) lbl.textContent = radio.value;
+      if (customWrap) {
+        const isOther = radio.value === "Other";
+        customWrap.classList.toggle("hidden", !isOther);
+        const inp = customWrap.querySelector("input");
+        if (inp) inp.required = isOther;
+      }
+      const parentSheet = radio.closest(".sheet-backdrop");
+      if (parentSheet && radio.value !== "Other") {
+        parentSheet.classList.add("hidden");
+      }
+    });
+  });
+
+  // Live unit profit preview when adding a car
+  const sellInp = document.querySelector(".input-profit-sell");
+  const costInp = document.querySelector(".input-profit-cost");
+  const profitPreview = document.getElementById("add-profit-preview");
+  if (sellInp && costInp && profitPreview) {
+    const updateProfitPreview = () => {
+      const sell = parseFloat(sellInp.value);
+      const cost = parseFloat(costInp.value || "0");
+      if (!Number.isNaN(sell)) {
+        const profit = sell - (Number.isNaN(cost) ? 0 : cost);
+        profitPreview.textContent = `Profit per car: ₹${profit.toFixed(2)} (Sell ₹${sell.toFixed(2)} − Cost ₹${(Number.isNaN(cost) ? 0 : cost).toFixed(2)})`;
+      } else {
+        profitPreview.textContent = "Enter selling & cost price to preview unit profit.";
+      }
+    };
+    sellInp.addEventListener("input", updateProfitPreview);
+    costInp.addEventListener("input", updateProfitPreview);
+  }
+
   // Toggle Delhivery tracking & reason inputs on Admin Transactions status dropdown
   document.querySelectorAll(".status-action-form").forEach((form) => {
     const select = form.querySelector(".order-status-select");

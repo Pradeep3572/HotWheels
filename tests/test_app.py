@@ -984,6 +984,116 @@ class HotWheelsEcommerceTests(unittest.TestCase):
         self.assertIn(b"800.00", rev_dec.data)
         self.assertNotIn(b"UTR200NOV", rev_dec.data)
 
+    def test_packaging_scale_cost_price_profit_and_mobile_ui(self):
+        admin_c = self.app.test_client()
+        dash = self._login_admin(admin_c)
+        self.assertIn(b"mobile-bottom-nav", dash.data)
+        self.assertIn(b"PACKAGING FORMAT", dash.data)
+        self.assertIn(b"COST PRICE", dash.data)
+
+        # Add car bought at cost_price=200, selling at price=300, Both (Box+Blister), scale=1:43
+        csrf_a = self._extract_csrf(dash.data)
+        add_res = admin_c.post(
+            "/admin/products/add",
+            data={
+                "_csrf_token": csrf_a,
+                "car_name": "MiniGT Nissan GT-R Liberty Walk",
+                "category": "JDM",
+                "packaging_format": "Both (Box+Blister)",
+                "scale": "1:43",
+                "condition": "Sealed",
+                "model_number": "MGT00123",
+                "mrp": "450",
+                "price": "300",
+                "cost_price": "200",
+                "quantity": "4",
+                "series": "Kaido",
+                "year": "2026",
+                "color": "White",
+                "description": "Collector scale model.",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(add_res.status_code, 200)
+        car = self._get_product_by_name("MiniGT Nissan GT-R Liberty Walk")
+        self.assertEqual(car["packaging_format"], "Both (Box+Blister)")
+        self.assertEqual(car["scale"], "1:43")
+        self.assertEqual(car["cost_price"], 200.0)
+        self.assertEqual(car["price"], 300.0)
+        self.assertEqual(car["mrp"], 450.0)
+        self.assertEqual(car["model_number"], "MGT00123")
+
+        # Storefront & Product Detail show packaging, scale, and mobile bottom nav
+        buyer_c = self.app.test_client()
+        home = buyer_c.get("/")
+        self.assertIn(b"mobile-bottom-nav", home.data)
+        self.assertIn(b"Both (Box+Blister)", home.data)
+        self.assertIn(b"1:43", home.data)
+
+        pdp = buyer_c.get(f"/product/{car['id']}")
+        self.assertIn(b"Both (Box+Blister)", pdp.data)
+        self.assertIn(b"1:43", pdp.data)
+        self.assertIn(b"MGT00123", pdp.data)
+
+        # Cart uses card layout (no squished data-table) and checkout calculates profit
+        buyer_c.post("/cart/add", data={"_csrf_token": self._extract_csrf(pdp.data), "product_id": car["id"], "quantity": 1})
+        cart_page = buyer_c.get("/cart")
+        self.assertIn(b"cart-item-card", cart_page.data)
+        self.assertNotIn(b"data-table", cart_page.data)
+
+        chk = self._register_and_login_buyer(buyer_c, "Profit Buyer", "profit.buyer@gmail.com", "/checkout")
+        buyer_c.post(
+            "/checkout",
+            data={
+                "_csrf_token": self._extract_csrf(chk.data),
+                "idempotency_key": self._extract_idempotency_key(chk.data),
+                "shipping_name": "Profit Buyer",
+                "shipping_phone": "9876500000",
+                "shipping_address": "10 Profit Street, Bengaluru",
+                "transaction_ref": "UTRPROFIT300",
+                "payment_app": "Google Pay",
+                "receipt_file": (io.BytesIO(b"\x89PNG\r\n\x1a\np"), "p.png"),
+            },
+            content_type="multipart/form-data",
+        )
+
+        # Admin Dashboard & Revenue show Revenue=300.00, Cost=200.00, Net Profit=100.00
+        dash2 = admin_c.get("/admin")
+        self.assertIn(b"300.00", dash2.data)
+        self.assertIn(b"100.00", dash2.data)
+        rev = admin_c.get("/admin/revenue")
+        self.assertIn(b"300.00", rev.data)
+        self.assertIn(b"200.00", rev.data)
+        self.assertIn(b"100.00", rev.data)
+
+        # Edit page supports custom scale via 'Other'
+        edit_p = admin_c.get(f"/admin/products/{car['id']}/edit")
+        admin_c.post(
+            f"/admin/products/{car['id']}/edit",
+            data={
+                "_csrf_token": self._extract_csrf(edit_p.data),
+                "car_name": "MiniGT Nissan GT-R Liberty Walk",
+                "category": "JDM",
+                "packaging_format": "Acrylic",
+                "scale": "Other",
+                "custom_scale": "1:32",
+                "condition": "Open Piece",
+                "price": "300",
+                "cost_price": "200",
+                "quantity": "3",
+                "series": "Kaido",
+                "year": "2026",
+                "color": "White",
+                "description": "Updated scale & acrylic.",
+            },
+            content_type="multipart/form-data",
+            follow_redirects=True,
+        )
+        car_after = self._get_product_by_name("MiniGT Nissan GT-R Liberty Walk")
+        self.assertEqual(car_after["packaging_format"], "Acrylic")
+        self.assertEqual(car_after["scale"], "1:32")
+        self.assertEqual(car_after["condition"], "Open Piece")
+
 
 if __name__ == "__main__":
     unittest.main()
