@@ -531,13 +531,15 @@ class HotWheelsEcommerceTests(unittest.TestCase):
         admin_c = self.app.test_client()
         dash = self._login_admin(admin_c)
         self.assertEqual(dash.status_code, 200)
-        self.assertIn(b"pradeeprdhoni@gmail.com", dash.data)
-        self.assertIn(b"Add New Hot Wheels Car", dash.data)
+        self.assertIn(b"Total Revenue", dash.data)
+        self.assertIn(b"Total Profit", dash.data)
         # Dashboard should NOT cram inventory or email log tables onto /admin
         self.assertNotIn(b"Email Notification Logs (Last 60)", dash.data)
 
-        # Save UPI + Resend API settings
-        csrf = self._extract_csrf(dash.data)
+        # Save UPI + Resend API settings on Payment Setup page
+        pay_page = admin_c.get("/admin/payment")
+        self.assertEqual(pay_page.status_code, 200)
+        csrf = self._extract_csrf(pay_page.data)
         save_res = admin_c.post(
             "/admin/settings/upi",
             data={
@@ -562,6 +564,10 @@ class HotWheelsEcommerceTests(unittest.TestCase):
 
         # Check all dedicated admin pages render cleanly
         for route in (
+            "/admin/add-car",
+            "/admin/add-car?mode=bulk",
+            "/admin/payment",
+            "/admin/coupons",
             "/admin/transactions",
             "/admin/prebookings",
             "/admin/inventory",
@@ -576,7 +582,8 @@ class HotWheelsEcommerceTests(unittest.TestCase):
         inv_all = admin_c.get("/admin/inventory")
         self.assertIn(b"<details", inv_all.data)
         self.assertNotIn(b'type="file"', inv_all.data)
-        self.assertIn(b"Update / Media", inv_all.data)
+        self.assertIn(b"Edit / Media", inv_all.data)
+        self.assertIn(b"Quick Edit", inv_all.data)
 
         inv_low = admin_c.get("/admin/inventory?availability=low")
         self.assertIn(b"McLaren F1 GTR", inv_low.data)
@@ -686,7 +693,7 @@ class HotWheelsEcommerceTests(unittest.TestCase):
         self.assertIn(b"Hold", hold_res.data)
         self.assertEqual(self._get_product_by_name("BMW M3 E46 GTR")["quantity"], start_qty - 2)
 
-        # 2. Approve Order 1 via dropdown -> automatically shipped via Delhivery app & LOCKED
+        # 2. Approve Order 1 via dropdown -> automatically shipped via Delhivery app (Admin can still update tracking anytime)
         csrf_a = self._extract_csrf(hold_res.data)
         app_res = admin_c.post(
             f"/admin/orders/{ord1_id}/status",
@@ -698,26 +705,32 @@ class HotWheelsEcommerceTests(unittest.TestCase):
             },
             follow_redirects=True,
         )
-        self.assertIn(b"Locked (Email dispatched)", app_res.data)
         self.assertIn(b"DLV-555111222", app_res.data)
+        self.assertIn(b"Save / Send Tracking", app_res.data)
 
-        # 3. Attempting to edit an Approved order must be blocked!
+        # 3. Admin can update tracking number or change order status anytime without lock
         csrf_a = self._extract_csrf(app_res.data)
-        tamper_res = admin_c.post(
+        retrack_res = admin_c.post(
             f"/admin/orders/{ord1_id}/status",
-            data={"_csrf_token": csrf_a, "status": "Rejected", "rejection_reason": "Oops"},
+            data={
+                "_csrf_token": csrf_a,
+                "status": "Approved",
+                "tracking_number": "DLV-999888777",
+                "courier_name": "Delhivery app",
+            },
             follow_redirects=True,
         )
-        self.assertIn(b"locked", tamper_res.data.lower())
+        self.assertIn(b"DLV-999888777", retrack_res.data)
         conn = get_connection(self.db_path)
         try:
-            st1 = conn.execute("SELECT status FROM orders WHERE id = ?", (ord1_id,)).fetchone()["status"]
-            self.assertEqual(st1, "Approved")
+            row1 = conn.execute("SELECT status, tracking_number FROM orders WHERE id = ?", (ord1_id,)).fetchone()
+            self.assertEqual(row1["status"], "Approved")
+            self.assertEqual(row1["tracking_number"], "DLV-999888777")
         finally:
             conn.close()
 
         # 4. Reject Order 2 with reason "Improper screenshot" -> stock restored
-        csrf_a = self._extract_csrf(tamper_res.data)
+        csrf_a = self._extract_csrf(retrack_res.data)
         rej_res = admin_c.post(
             f"/admin/orders/{ord2_id}/status",
             data={
@@ -751,7 +764,7 @@ class HotWheelsEcommerceTests(unittest.TestCase):
         self.assertIn(b"Pending Verification", resub.data)
         self.assertEqual(self._get_product_by_name("BMW M3 E46 GTR")["quantity"], start_qty - 2)
 
-        # 5. Admin cancels Order 2 -> stock restored, locked for both admin and buyer
+        # 5. Admin cancels Order 2 -> stock restored; buyer still locked out, admin can reopen if needed
         tx2 = admin_c.get("/admin/transactions")
         can_res = admin_c.post(
             f"/admin/orders/{ord2_id}/status",
@@ -762,7 +775,8 @@ class HotWheelsEcommerceTests(unittest.TestCase):
             },
             follow_redirects=True,
         )
-        self.assertIn(b"Cancelled &amp; Locked", can_res.data)
+        self.assertEqual(can_res.status_code, 200)
+        self.assertIn(b"Cancelled", can_res.data)
         self.assertEqual(self._get_product_by_name("BMW M3 E46 GTR")["quantity"], start_qty - 1)
 
         # Buyer 2 cannot resubmit or change a Cancelled order
@@ -988,11 +1002,19 @@ class HotWheelsEcommerceTests(unittest.TestCase):
         admin_c = self.app.test_client()
         dash = self._login_admin(admin_c)
         self.assertIn(b"mobile-bottom-nav", dash.data)
-        self.assertIn(b"PACKAGING FORMAT", dash.data)
-        self.assertIn(b"COST PRICE", dash.data)
 
-        # Add car bought at cost_price=200, selling at price=300, Both (Box+Blister), scale=1:43
-        csrf_a = self._extract_csrf(dash.data)
+        add_page = admin_c.get("/admin/add-car?mode=single")
+        self.assertEqual(add_page.status_code, 200)
+        self.assertIn(b"PACKAGING FORMAT", add_page.data)
+        self.assertIn(b"COST PRICE", add_page.data)
+        self.assertIn(b"PRICE (", add_page.data)
+        self.assertNotIn(b"MRP (", add_page.data)
+        self.assertIn(b"New/Sealed", add_page.data)
+        self.assertIn(b"Mint / Loose", add_page.data)
+        self.assertIn(b"Damaged Card / Blister", add_page.data)
+
+        # Add car bought at cost_price=200, selling at price=300, Both (Box+Blister), scale=1:43, condition=New/Sealed
+        csrf_a = self._extract_csrf(add_page.data)
         add_res = admin_c.post(
             "/admin/products/add",
             data={
@@ -1001,9 +1023,8 @@ class HotWheelsEcommerceTests(unittest.TestCase):
                 "category": "JDM",
                 "packaging_format": "Both (Box+Blister)",
                 "scale": "1:43",
-                "condition": "Sealed",
+                "condition": "New/Sealed",
                 "model_number": "MGT00123",
-                "mrp": "450",
                 "price": "300",
                 "cost_price": "200",
                 "quantity": "4",
@@ -1018,9 +1039,9 @@ class HotWheelsEcommerceTests(unittest.TestCase):
         car = self._get_product_by_name("MiniGT Nissan GT-R Liberty Walk")
         self.assertEqual(car["packaging_format"], "Both (Box+Blister)")
         self.assertEqual(car["scale"], "1:43")
+        self.assertEqual(car["condition"], "New/Sealed")
         self.assertEqual(car["cost_price"], 200.0)
         self.assertEqual(car["price"], 300.0)
-        self.assertEqual(car["mrp"], 450.0)
         self.assertEqual(car["model_number"], "MGT00123")
 
         # Storefront & Product Detail show packaging, scale, and mobile bottom nav
@@ -1093,6 +1114,156 @@ class HotWheelsEcommerceTests(unittest.TestCase):
         self.assertEqual(car_after["packaging_format"], "Acrylic")
         self.assertEqual(car_after["scale"], "1:32")
         self.assertEqual(car_after["condition"], "Open Piece")
+
+    def test_bulk_drop_and_coupon_limit_expiration(self):
+        admin_c = self.app.test_client()
+        self._login_admin(admin_c)
+
+        # 1. Bulk Drop adds multiple cars at once
+        bulk_page = admin_c.get("/admin/add-car?mode=bulk")
+        self.assertEqual(bulk_page.status_code, 200)
+        csrf_b = self._extract_csrf(bulk_page.data)
+        bulk_res = admin_c.post(
+            "/admin/products/bulk-add",
+            data={
+                "_csrf_token": csrf_b,
+                "bulk_car_name": ["Bulk Porsche 935", "Bulk Supra MK4"],
+                "bulk_category": ["Porsche", "JDM"],
+                "bulk_custom_category": ["", ""],
+                "bulk_packaging_format": ["Box", "Blister"],
+                "bulk_scale": ["1:64", "1:43"],
+                "bulk_custom_scale": ["", ""],
+                "bulk_condition": ["New/Sealed", "Mint / Loose"],
+                "bulk_model_number": ["B01", "B02"],
+                "bulk_price": ["400", "500"],
+                "bulk_cost_price": ["250", "350"],
+                "bulk_quantity": ["10", "10"],
+                "bulk_series": ["Car Culture", "Boulevard"],
+                "bulk_year": ["2025", "2025"],
+                "bulk_color": ["Red", "Orange"],
+                "bulk_description": ["Bulk 1", "Bulk 2"],
+            },
+            content_type="multipart/form-data",
+            follow_redirects=True,
+        )
+        self.assertEqual(bulk_res.status_code, 200)
+        self.assertIn(b"Bulk Porsche 935", bulk_res.data)
+        self.assertIn(b"Bulk Supra MK4", bulk_res.data)
+
+        # 2. Admin creates random coupon with Rs 50 discount for max 5 customers
+        c_page = admin_c.get("/admin/coupons")
+        c_res = admin_c.post(
+            "/admin/coupons/create",
+            data={
+                "_csrf_token": self._extract_csrf(c_page.data),
+                "discount_type": "fixed",
+                "discount_value": "50",
+                "max_uses": "5",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(c_res.status_code, 200)
+
+        conn = get_connection(self.db_path)
+        try:
+            coupon = conn.execute("SELECT * FROM coupons ORDER BY id DESC LIMIT 1").fetchone()
+            self.assertIsNotNone(coupon)
+            self.assertTrue(coupon["code"].startswith("HW-"))
+            self.assertEqual(coupon["max_uses"], 5)
+            code = coupon["code"]
+        finally:
+            conn.close()
+
+        car1 = self._get_product_by_name("Bulk Porsche 935")
+
+        # First 5 buyers redeem the coupon successfully (pay 350 instead of 400)
+        for i in range(5):
+            bc = self.app.test_client()
+            home = bc.get("/")
+            bc.post("/cart/add", data={"_csrf_token": self._extract_csrf(home.data), "product_id": car1["id"], "quantity": 1})
+            chk = self._register_and_login_buyer(bc, f"User {i}", f"coupon.user{i}@gmail.com", "/checkout")
+            app_res = bc.post(
+                "/checkout/apply-coupon",
+                data={"_csrf_token": self._extract_csrf(chk.data), "coupon_code": code},
+                follow_redirects=True,
+            )
+            self.assertIn(b"350.00", app_res.data)
+            ord_res = bc.post(
+                "/checkout",
+                data={
+                    "_csrf_token": self._extract_csrf(app_res.data),
+                    "idempotency_key": self._extract_idempotency_key(app_res.data),
+                    "coupon_code": code,
+                    "shipping_name": f"User {i}",
+                    "shipping_phone": "9999900001",
+                    "shipping_address": "100 Speed Way",
+                    "transaction_ref": f"UTRCOUP{i}",
+                    "payment_app": "Google Pay",
+                    "receipt_file": (io.BytesIO(b"\x89PNG\r\n\x1a\nc"), f"c{i}.png"),
+                },
+                content_type="multipart/form-data",
+            )
+            self.assertEqual(ord_res.status_code, 200)
+            self.assertIn(b"50.00", ord_res.data)
+
+        # 6th customer tries to apply the same coupon -> expired!
+        bc6 = self.app.test_client()
+        home6 = bc6.get("/")
+        bc6.post("/cart/add", data={"_csrf_token": self._extract_csrf(home6.data), "product_id": car1["id"], "quantity": 1})
+        chk6 = self._register_and_login_buyer(bc6, "User Six", "coupon.user6@gmail.com", "/checkout")
+        exp_res = bc6.post(
+            "/checkout/apply-coupon",
+            data={"_csrf_token": self._extract_csrf(chk6.data), "coupon_code": code},
+            follow_redirects=True,
+        )
+        self.assertIn(b"expired", exp_res.data.lower())
+        self.assertIn(b"400.00", exp_res.data)
+
+    def test_quick_edit_unified_drop_toggle_and_mobile_filters(self):
+        # 1. Storefront uses sideways scrollable filter-scroll-row below search bar
+        home = self.client.get("/")
+        self.assertEqual(home.status_code, 200)
+        self.assertIn(b"filter-scroll-row", home.data)
+
+        # 2. Admin /admin/add-car contains both Single Drop and Bulk Drop panels on the same page
+        admin_c = self.app.test_client()
+        self._login_admin(admin_c)
+        add_page = admin_c.get("/admin/add-car")
+        self.assertEqual(add_page.status_code, 200)
+        self.assertIn(b"single-drop-panel", add_page.data)
+        self.assertIn(b"bulk-drop-panel", add_page.data)
+        self.assertIn(b"filter-scroll-row", admin_c.get("/admin/inventory").data)
+
+        # 3. Quick Edit updates price, cost_price, quantity, eta, po_deadline and renders on PDP
+        car = self._get_product_by_name("Nissan Skyline GT-R (BNR34)")
+        inv_page = admin_c.get("/admin/inventory")
+        self.assertIn(b"quick-edit-modal", inv_page.data)
+        self.assertIn(b"COST PRICE (&#8377;) OPTIONAL", inv_page.data)
+
+        qe_res = admin_c.post(
+            f"/admin/products/{car['id']}/update",
+            data={
+                "_csrf_token": self._extract_csrf(inv_page.data),
+                "price": "4499",
+                "cost_price": "3200",
+                "quantity": "3",
+                "eta": "Q4 2025",
+                "po_deadline": "2025-11-30",
+                "next": "/admin/inventory",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(qe_res.status_code, 200)
+        updated = self._get_product_by_name("Nissan Skyline GT-R (BNR34)")
+        self.assertEqual(updated["price"], 4499.0)
+        self.assertEqual(updated["cost_price"], 3200.0)
+        self.assertEqual(updated["quantity"], 3)
+        self.assertEqual(updated["eta"], "Q4 2025")
+        self.assertEqual(updated["po_deadline"], "2025-11-30")
+
+        pdp = self.client.get(f"/product/{car['id']}")
+        self.assertIn(b"Q4 2025", pdp.data)
+        self.assertIn(b"2025-11-30", pdp.data)
 
 
 if __name__ == "__main__":

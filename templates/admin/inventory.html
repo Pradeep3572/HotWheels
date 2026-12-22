@@ -14,6 +14,13 @@
         placeholder="Search inventory by car name, series, color..."
         class="input search-input"
       >
+      <button type="submit" class="btn btn-primary">Filter</button>
+      {% if has_active_filter %}
+        <a href="{{ url_for('admin_inventory') }}" class="btn btn-ghost">Reset</a>
+      {% endif %}
+    </div>
+
+    <div class="filter-scroll-row">
       <select name="availability" class="input select-sm" aria-label="Filter by stock level">
         <option value="all" {% if filters.availability == 'all' %}selected{% endif %}>All Stock Levels</option>
         <option value="low" {% if filters.availability == 'low' %}selected{% endif %}>Low Stock (1–3)</option>
@@ -32,10 +39,6 @@
         <option value="standard" {% if filters.type == 'standard' %}selected{% endif %}>Ready Stock</option>
         <option value="prebook" {% if filters.type == 'prebook' %}selected{% endif %}>Pre-Booking</option>
       </select>
-      <button type="submit" class="btn btn-primary">Filter</button>
-      {% if has_active_filter %}
-        <a href="{{ url_for('admin_inventory') }}" class="btn btn-ghost">Reset</a>
-      {% endif %}
     </div>
 
     <div class="category-chips">
@@ -117,8 +120,22 @@
                     <td class="muted small">{{ car.photo_count }}/8 photos &middot; {{ car.video_count }}/2 videos</td>
                     <td>
                       <div class="car-card-actions">
+                        <button
+                          type="button"
+                          class="btn btn-primary btn-xs"
+                          data-quick-edit
+                          data-url="{{ url_for('admin_update_product', product_id=car.id) }}"
+                          data-name="{{ car.car_name }}"
+                          data-price="{{ '%.2f'|format(car.price) }}"
+                          data-cost-price="{{ '%.2f'|format(car.cost_price) if car.cost_price else '' }}"
+                          data-quantity="{{ car.quantity }}"
+                          data-eta="{{ car.eta or '' }}"
+                          data-po-deadline="{{ car.po_deadline or '' }}"
+                        >
+                          Quick Edit
+                        </button>
                         <a href="{{ url_for('admin_edit_product', product_id=car.id) }}" class="btn btn-outline btn-xs">
-                          Update / Media
+                          Edit / Media
                         </a>
                         <form method="post" action="{{ url_for('admin_delete_product', product_id=car.id) }}">
                           <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
@@ -142,4 +159,6 @@
     <a href="{{ url_for('admin_inventory') }}" class="btn btn-outline">Reset Filters</a>
   </div>
 {% endif %}
+
+{% include "admin/_quick_edit_modal.html" %}
 {% endblock %}

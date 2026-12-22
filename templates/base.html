@@ -71,7 +71,7 @@
   <!-- Mobile-First Fixed Bottom Navigation -->
   <nav class="mobile-bottom-nav" aria-label="Mobile Navigation">
     {% if current_role == 'admin' and request.endpoint and request.endpoint.startswith('admin_') %}
-      <a href="{{ url_for('admin_dashboard') }}" class="bnav-item {% if request.endpoint == 'admin_dashboard' %}active{% endif %}">
+      <a href="{{ url_for('admin_add_car') }}" class="bnav-item {% if request.endpoint == 'admin_add_car' %}active{% endif %}">
         <span class="bnav-icon">&#9889;</span>
         <span>Drop</span>
       </a>
@@ -83,9 +83,9 @@
         <span class="bnav-icon">&#128230;</span>
         <span>Orders</span>
       </a>
-      <a href="{{ url_for('admin_prebookings') }}" class="bnav-item {% if request.endpoint == 'admin_prebookings' %}active{% endif %}">
-        <span class="bnav-icon">&#9203;</span>
-        <span>Pre-Book</span>
+      <a href="{{ url_for('admin_coupons') }}" class="bnav-item {% if request.endpoint == 'admin_coupons' %}active{% endif %}">
+        <span class="bnav-icon">&#127991;</span>
+        <span>Coupons</span>
       </a>
       <a href="{{ url_for('admin_revenue') }}" class="bnav-item {% if request.endpoint == 'admin_revenue' %}active{% endif %}">
         <span class="bnav-icon">&#128202;</span>

@@ -20,7 +20,15 @@ DEFAULT_CATEGORIES = [
     "Trucks & SUVs",
 ]
 
-CAR_CONDITIONS = ("Sealed", "Open Piece")
+CAR_CONDITIONS = (
+    "New/Sealed",
+    "Sealed",
+    "Open Piece",
+    "Mint / Loose",
+    "Carded (Minor Wear)",
+    "Damaged Card / Blister",
+    "Boxed (Opened)",
+)
 
 PACKAGING_FORMATS = (
     "Standard",
@@ -108,7 +116,7 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 car_name TEXT NOT NULL,
                 category TEXT NOT NULL,
-                condition TEXT NOT NULL CHECK (condition IN ('Sealed', 'Open Piece')),
+                condition TEXT NOT NULL,
                 packaging_format TEXT NOT NULL DEFAULT 'Standard',
                 scale TEXT NOT NULL DEFAULT '1:64',
                 model_number TEXT NOT NULL DEFAULT '',
@@ -125,9 +133,22 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
                 prebook_total_slots INTEGER NOT NULL DEFAULT 0,
                 prebook_advance_amount REAL NOT NULL DEFAULT 0,
                 prebook_in_stock INTEGER NOT NULL DEFAULT 0,
+                eta TEXT NOT NULL DEFAULT '',
+                po_deadline TEXT NOT NULL DEFAULT '',
                 is_active INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS coupons (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                code TEXT NOT NULL UNIQUE,
+                discount_type TEXT NOT NULL CHECK (discount_type IN ('fixed', 'percent')),
+                discount_value REAL NOT NULL CHECK (discount_value > 0),
+                max_uses INTEGER NOT NULL CHECK (max_uses > 0),
+                used_count INTEGER NOT NULL DEFAULT 0 CHECK (used_count >= 0),
+                is_active INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL
             );
 
             CREATE TABLE IF NOT EXISTS product_media (
@@ -146,6 +167,9 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
                 user_id INTEGER NOT NULL,
                 idempotency_key TEXT NOT NULL UNIQUE,
                 order_type TEXT NOT NULL DEFAULT 'standard',
+                subtotal_amount REAL NOT NULL DEFAULT 0,
+                discount_amount REAL NOT NULL DEFAULT 0,
+                coupon_code TEXT NOT NULL DEFAULT '',
                 total_amount REAL NOT NULL CHECK (total_amount >= 0),
                 shipping_name TEXT NOT NULL,
                 shipping_phone TEXT NOT NULL,
@@ -222,7 +246,12 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
         _ensure_column(conn, "products", "prebook_total_slots", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "products", "prebook_advance_amount", "REAL NOT NULL DEFAULT 0")
         _ensure_column(conn, "products", "prebook_in_stock", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "products", "eta", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "products", "po_deadline", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "orders", "order_type", "TEXT NOT NULL DEFAULT 'standard'")
+        _ensure_column(conn, "orders", "subtotal_amount", "REAL NOT NULL DEFAULT 0")
+        _ensure_column(conn, "orders", "discount_amount", "REAL NOT NULL DEFAULT 0")
+        _ensure_column(conn, "orders", "coupon_code", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "orders", "tracking_number", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "orders", "courier_name", "TEXT NOT NULL DEFAULT 'Delhivery app'")
         _ensure_column(conn, "orders", "rejection_reason", "TEXT NOT NULL DEFAULT ''")
@@ -242,6 +271,60 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
         _ensure_column(conn, "order_items", "full_line_total", "REAL NOT NULL DEFAULT 0")
         _ensure_column(conn, "order_items", "balance_due", "REAL NOT NULL DEFAULT 0")
         _ensure_column(conn, "order_items", "balance_reminder_sent_at", "TEXT NOT NULL DEFAULT ''")
+
+        # Migrate legacy CHECK (condition IN ('Sealed', 'Open Piece')) on products table if present
+        prod_sql_row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='products'"
+        ).fetchone()
+        if prod_sql_row and "CHECK (condition IN ('Sealed', 'Open Piece'))" in (prod_sql_row["sql"] or ""):
+            conn.execute("PRAGMA foreign_keys = OFF;")
+            conn.executescript(
+                """
+                CREATE TABLE products_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    car_name TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    condition TEXT NOT NULL,
+                    packaging_format TEXT NOT NULL DEFAULT 'Standard',
+                    scale TEXT NOT NULL DEFAULT '1:64',
+                    model_number TEXT NOT NULL DEFAULT '',
+                    mrp REAL NOT NULL DEFAULT 0 CHECK (mrp >= 0),
+                    cost_price REAL NOT NULL DEFAULT 0 CHECK (cost_price >= 0),
+                    price REAL NOT NULL CHECK (price >= 0),
+                    quantity INTEGER NOT NULL CHECK (quantity >= 0),
+                    series TEXT NOT NULL DEFAULT 'Mainline',
+                    year INTEGER NOT NULL DEFAULT 2025,
+                    color TEXT NOT NULL DEFAULT 'Flame Red',
+                    image_url TEXT NOT NULL DEFAULT '',
+                    description TEXT NOT NULL DEFAULT '',
+                    is_prebook INTEGER NOT NULL DEFAULT 0,
+                    prebook_total_slots INTEGER NOT NULL DEFAULT 0,
+                    prebook_advance_amount REAL NOT NULL DEFAULT 0,
+                    prebook_in_stock INTEGER NOT NULL DEFAULT 0,
+                    eta TEXT NOT NULL DEFAULT '',
+                    po_deadline TEXT NOT NULL DEFAULT '',
+                    is_active INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                INSERT INTO products_new (
+                    id, car_name, category, condition, packaging_format, scale,
+                    model_number, mrp, cost_price, price, quantity, series, year,
+                    color, image_url, description, is_prebook, prebook_total_slots,
+                    prebook_advance_amount, prebook_in_stock, is_active, created_at, updated_at
+                )
+                SELECT
+                    id, car_name, category, condition, packaging_format, scale,
+                    model_number, mrp, cost_price, price, quantity, series, year,
+                    color, image_url, description, is_prebook, prebook_total_slots,
+                    prebook_advance_amount, prebook_in_stock, is_active, created_at, updated_at
+                FROM products;
+                DROP TABLE products;
+                ALTER TABLE products_new RENAME TO products;
+                CREATE INDEX IF NOT EXISTS idx_products_category ON products(category);
+                """
+            )
+            conn.execute("PRAGMA foreign_keys = ON;")
 
         # Backfill canonical_email on existing users
         for u in conn.execute("SELECT id, email, canonical_email FROM users").fetchall():

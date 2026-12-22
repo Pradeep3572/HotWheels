@@ -1,0 +1,322 @@
+{% extends "base.html" %}
+{% block title %}Add Car (Single &amp; Bulk Drop) — HotWheels Admin{% endblock %}
+
+{% block content %}
+{% include "admin/_admin_nav.html" %}
+
+<div class="drop-mode-tabs" role="tablist" aria-label="Drop Mode">
+  <button type="button" class="chip drop-mode-btn {% if mode == 'single' %}active{% endif %}" data-drop-mode="single">
+    Single Drop (1 Car)
+  </button>
+  <button type="button" class="chip drop-mode-btn {% if mode == 'bulk' %}active{% endif %}" data-drop-mode="bulk">
+    &#9889; Bulk Drop (Multiple Cars)
+  </button>
+</div>
+
+<div id="single-drop-panel" class="{% if mode != 'single' %}hidden{% endif %}">
+  <div class="auth-shell" style="max-width: 720px; margin-top: 8px;">
+    <section class="card drop-card">
+      <h2>Single Drop — Add Hot Wheels Car</h2>
+      <p class="muted small mb-12">Deploy one casting with full packaging, scale, condition, cost price, and up to {{ max_images }} photos &amp; {{ max_videos }} videos.</p>
+
+      <form method="post" action="{{ url_for('admin_add_product') }}" enctype="multipart/form-data" class="stack-form">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+
+        <div class="form-grid">
+          <div class="field">
+            <label class="field-cap" for="car_name">MODEL NAME *</label>
+            <input id="car_name" type="text" name="car_name" placeholder="Nissan Skyline GT-R R34" required class="input input-dark">
+          </div>
+          <div class="field">
+            <label class="field-cap" for="category">CATEGORY *</label>
+            <select id="category" name="category" class="input input-dark" data-custom-toggle="custom-cat-wrap">
+              {% for cat in categories %}
+                <option value="{{ cat }}">{{ cat }}</option>
+              {% endfor %}
+              <option value="__custom__">+ Custom Category...</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field hidden" id="custom-cat-wrap">
+          <label class="field-cap" for="custom_category">CUSTOM CATEGORY NAME</label>
+          <input id="custom_category" type="text" name="custom_category" placeholder="e.g., Ferrari, Mini GT" class="input input-dark">
+        </div>
+
+        <div class="selector-box">
+          <div class="selector-head">PACKAGING FORMAT</div>
+          <div class="selector-sub">Choose packaging type or dual split</div>
+          <div class="pill-grid">
+            {% for pkg in packaging_formats %}
+              <label class="pill-option">
+                <input type="radio" name="packaging_format" value="{{ pkg }}" {% if loop.first %}checked{% endif %}>
+                <span class="pill-face">
+                  {% if pkg == 'Box' %}&#128230; {% elif pkg == 'Blister' %}&#127991; {% elif pkg == 'Acrylic' %}&#128142; {% elif pkg == 'Both (Box+Blister)' %}&#9889; {% endif %}
+                  {{ pkg|upper }}
+                </span>
+              </label>
+            {% endfor %}
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="field">
+            <label class="field-cap">SCALE</label>
+            <button type="button" class="sheet-trigger" data-open-sheet="add-scale-sheet">
+              <span id="add-scale-label">1:64</span>
+              <span class="muted">&#9662;</span>
+            </button>
+
+            <div class="sheet-backdrop hidden" id="add-scale-sheet" role="dialog" aria-label="Select Scale">
+              <div class="sheet-card">
+                <div class="sheet-head">
+                  <strong>Select Scale</strong>
+                  <button type="button" class="btn btn-ghost btn-xs" data-close-sheet="add-scale-sheet">Done</button>
+                </div>
+                <div class="sheet-list">
+                  {% for sc in car_scales %}
+                    <label class="sheet-row">
+                      <span>{{ sc }}</span>
+                      <input type="radio" name="scale" value="{{ sc }}" data-scale-target="add-scale-label" data-custom-scale="add-custom-scale-wrap" {% if sc == '1:64' %}checked{% endif %}>
+                      <span class="sheet-radio-dot"></span>
+                    </label>
+                  {% endfor %}
+                </div>
+              </div>
+            </div>
+
+            <div class="field hidden mt-8" id="add-custom-scale-wrap">
+              <input type="text" name="custom_scale" placeholder="Enter custom scale (e.g., 1:32)" class="input input-dark">
+            </div>
+          </div>
+
+          <div class="field">
+            <label class="field-cap" for="condition">CONDITION *</label>
+            <select id="condition" name="condition" required class="input input-dark">
+              {% for cond in conditions %}
+                <option value="{{ cond }}">{{ cond }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="field">
+            <label class="field-cap" for="model_number">MODEL NUMBER</label>
+            <input id="model_number" type="text" name="model_number" placeholder="e.g., MGT00123" class="input input-dark">
+          </div>
+          <div class="field">
+            <label class="field-cap" for="quantity">STOCK COUNT *</label>
+            <input id="quantity" type="number" min="0" name="quantity" placeholder="10" required class="input input-dark">
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="field">
+            <label class="field-cap accent-cap" for="price">PRICE (&#8377;) *</label>
+            <input id="price" type="number" step="0.01" min="0" name="price" placeholder="300" required class="input input-dark input-profit-sell">
+          </div>
+          <div class="field">
+            <label class="field-cap" for="cost_price">COST PRICE (&#8377;)</label>
+            <input id="cost_price" type="number" step="0.01" min="0" name="cost_price" placeholder="200 (Bought at)" class="input input-dark input-profit-cost">
+          </div>
+        </div>
+        <div class="profit-hint small muted" id="add-profit-preview">Enter price &amp; cost price to preview unit profit.</div>
+
+        <div class="prebook-admin-toggle mt-8">
+          <label class="checkbox-label">
+            <input type="checkbox" name="is_prebook" value="1" id="is-prebook-checkbox">
+            <span>Enable Pre-Booking Mode (Customers pay advance now, balance when in stock)</span>
+          </label>
+          <div class="field hidden mt-8" id="prebook-advance-wrap">
+            <label class="field-cap" for="prebook_advance_amount">ADVANCE BOOKING AMOUNT (&#8377;) *</label>
+            <input
+              id="prebook_advance_amount"
+              type="number"
+              step="0.01"
+              min="1"
+              name="prebook_advance_amount"
+              placeholder="e.g., 200 (must be less than Price)"
+              class="input input-dark"
+            >
+          </div>
+        </div>
+
+        <div class="form-grid-3 mt-12">
+          <div class="field">
+            <label class="field-cap" for="series">SERIES</label>
+            <input id="series" type="text" name="series" value="Mainline" class="input input-dark">
+          </div>
+          <div class="field">
+            <label class="field-cap" for="year">YEAR</label>
+            <input id="year" type="number" min="1968" max="2030" name="year" value="2025" class="input input-dark">
+          </div>
+          <div class="field">
+            <label class="field-cap" for="color">COLOR</label>
+            <input id="color" type="text" name="color" placeholder="Laguna Seca Blue" class="input input-dark">
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="field">
+            <label class="field-cap" for="eta">ETA (OPTIONAL)</label>
+            <input id="eta" type="text" name="eta" placeholder="e.g., Q4 2025" class="input input-dark">
+          </div>
+          <div class="field">
+            <label class="field-cap" for="po_deadline">PO DEADLINE (OPTIONAL)</label>
+            <input id="po_deadline" type="date" name="po_deadline" class="input input-dark">
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="field">
+            <label class="field-cap" for="product_images">CAR PHOTOS (UP TO {{ max_images }})</label>
+            <input id="product_images" type="file" name="product_images" accept=".png,.jpg,.jpeg,.webp" multiple class="input input-dark file-input">
+          </div>
+          <div class="field">
+            <label class="field-cap" for="product_videos">CAR VIDEOS (UP TO {{ max_videos }})</label>
+            <input id="product_videos" type="file" name="product_videos" accept=".mp4,.webm,.mov" multiple class="input input-dark file-input">
+          </div>
+        </div>
+
+        <div class="field">
+          <label class="field-cap" for="description">FULL PRODUCT DESCRIPTION</label>
+          <textarea id="description" name="description" rows="2" placeholder="Full collector description, card condition, Real Riders..." class="input input-dark"></textarea>
+        </div>
+
+        <button type="submit" class="btn btn-drop btn-block">Push Car Live &#128293;</button>
+      </form>
+    </section>
+  </div>
+</div>
+
+<!-- BULK DROP MODE -->
+<div id="bulk-drop-panel" class="{% if mode != 'bulk' %}hidden{% endif %}">
+  <section class="drop-bulk-wrap">
+    <form method="post" action="{{ url_for('admin_bulk_add_products') }}" enctype="multipart/form-data" id="bulk-drop-form">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+
+      <div id="bulk-cars-container" class="bulk-cars-stack">
+        <article class="card drop-card bulk-car-item" data-bulk-idx="0">
+          <div class="bulk-card-head">
+            <strong class="bulk-car-title">Car #1</strong>
+            <button type="button" class="btn btn-danger-ghost btn-xs bulk-remove-btn hidden">Remove</button>
+          </div>
+
+          <div class="form-grid mt-8">
+            <div class="field">
+              <label class="field-cap">MODEL NAME *</label>
+              <input type="text" name="bulk_car_name" placeholder="Nissan Skyline GT-R R34" required class="input input-dark">
+            </div>
+            <div class="field">
+              <label class="field-cap">CATEGORY *</label>
+              <select name="bulk_category" class="input input-dark bulk-cat-select">
+                {% for cat in categories %}
+                  <option value="{{ cat }}">{{ cat }}</option>
+                {% endfor %}
+                <option value="__custom__">+ Custom Category...</option>
+              </select>
+              <input type="text" name="bulk_custom_category" placeholder="Custom category" class="input input-dark mt-4 hidden bulk-custom-cat">
+            </div>
+          </div>
+
+          <div class="form-grid-3">
+            <div class="field">
+              <label class="field-cap">PACKAGING FORMAT</label>
+              <select name="bulk_packaging_format" class="input input-dark">
+                {% for pkg in packaging_formats %}
+                  <option value="{{ pkg }}">{{ pkg }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-cap">SCALE</label>
+              <select name="bulk_scale" class="input input-dark bulk-scale-select">
+                {% for sc in car_scales %}
+                  <option value="{{ sc }}" {% if sc == '1:64' %}selected{% endif %}>{{ sc }}</option>
+                {% endfor %}
+              </select>
+              <input type="text" name="bulk_custom_scale" placeholder="Custom scale (e.g., 1:32)" class="input input-dark mt-4 hidden bulk-custom-scale">
+            </div>
+            <div class="field">
+              <label class="field-cap">CONDITION *</label>
+              <select name="bulk_condition" class="input input-dark" required>
+                {% for cond in conditions %}
+                  <option value="{{ cond }}">{{ cond }}</option>
+                {% endfor %}
+              </select>
+            </div>
+          </div>
+
+          <div class="form-grid-3">
+            <div class="field">
+              <label class="field-cap accent-cap">PRICE (&#8377;) *</label>
+              <input type="number" step="0.01" min="0" name="bulk_price" placeholder="300" required class="input input-dark">
+            </div>
+            <div class="field">
+              <label class="field-cap">COST PRICE (&#8377;)</label>
+              <input type="number" step="0.01" min="0" name="bulk_cost_price" placeholder="200" class="input input-dark">
+            </div>
+            <div class="field">
+              <label class="field-cap">STOCK COUNT *</label>
+              <input type="number" min="0" name="bulk_quantity" value="1" required class="input input-dark">
+            </div>
+          </div>
+
+          <div class="form-grid-3">
+            <div class="field">
+              <label class="field-cap">MODEL NUMBER</label>
+              <input type="text" name="bulk_model_number" placeholder="MGT00123" class="input input-dark">
+            </div>
+            <div class="field">
+              <label class="field-cap">SERIES</label>
+              <input type="text" name="bulk_series" value="Mainline" class="input input-dark">
+            </div>
+            <div class="field">
+              <label class="field-cap">COLOR</label>
+              <input type="text" name="bulk_color" value="Flame Red" class="input input-dark">
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <div class="field">
+              <label class="field-cap">YEAR</label>
+              <input type="number" min="1968" max="2030" name="bulk_year" value="2025" class="input input-dark">
+            </div>
+            <div class="field">
+              <label class="field-cap">CAR PHOTOS (UP TO {{ max_images }})</label>
+              <input type="file" name="bulk_images_0" accept=".png,.jpg,.jpeg,.webp" multiple class="input input-dark file-input bulk-photo-input">
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <div class="field">
+              <label class="field-cap">ETA (OPTIONAL)</label>
+              <input type="text" name="bulk_eta" placeholder="e.g., Q4 2025" class="input input-dark">
+            </div>
+            <div class="field">
+              <label class="field-cap">PO DEADLINE (OPTIONAL)</label>
+              <input type="date" name="bulk_po_deadline" class="input input-dark">
+            </div>
+          </div>
+
+          <div class="field">
+            <label class="field-cap">DESCRIPTION</label>
+            <input type="text" name="bulk_description" placeholder="Collector notes..." class="input input-dark">
+          </div>
+        </article>
+      </div>
+
+      <div class="card bulk-bottom-bar mt-12">
+        <div class="bulk-count-line">
+          <strong id="bulk-count-label">1 car ready to push live</strong>
+        </div>
+        <div class="bulk-actions-row">
+          <button type="button" id="bulk-add-car-btn" class="btn btn-outline">+ Add Car</button>
+          <button type="submit" class="btn btn-drop">Push Cars Live &#128293;</button>
+        </div>
+      </div>
+    </form>
+  </section>
+</div>
+{% endblock %}

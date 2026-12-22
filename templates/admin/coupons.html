@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}Coupons — HotWheels Admin{% endblock %}
+
+{% block content %}
+{% include "admin/_admin_nav.html" %}
+
+<div class="admin-top-grid">
+  <section class="card drop-card">
+    <h2>Create Random Coupon</h2>
+    <p class="muted small mb-12">
+      Generates a random coupon code automatically. Only the first <strong>N</strong> customers who check out can redeem it before it expires.
+    </p>
+
+    <form method="post" action="{{ url_for('admin_create_coupon') }}" class="stack-form">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+
+      <div class="selector-box">
+        <div class="selector-head">DISCOUNT TYPE</div>
+        <div class="pill-grid pill-grid-2 mt-4">
+          <label class="pill-option">
+            <input type="radio" name="discount_type" value="fixed" checked>
+            <span class="pill-face">Fixed Amount (&#8377;)</span>
+          </label>
+          <label class="pill-option">
+            <input type="radio" name="discount_type" value="percent">
+            <span class="pill-face">Percentage (%)</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label class="field-cap" for="discount_value">DISCOUNT VALUE (&#8377; OR %) *</label>
+          <input id="discount_value" type="number" step="0.01" min="1" name="discount_value" placeholder="e.g., 50" required class="input input-dark">
+        </div>
+        <div class="field">
+          <label class="field-cap" for="max_uses">NUMBER OF COUPONS (MAX CUSTOMERS) *</label>
+          <input id="max_uses" type="number" min="1" name="max_uses" placeholder="e.g., 5" required class="input input-dark">
+        </div>
+      </div>
+
+      <button type="submit" class="btn btn-drop btn-block">Generate Random Coupon Code</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>All Coupons ({{ coupons|length }})</h2>
+    {% if coupons %}
+      <div class="table-wrap mt-12">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Code</th>
+              <th>Discount</th>
+              <th>Used / Limit</th>
+              <th>Status</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for c in coupons %}
+              {% set exhausted = c.used_count >= c.max_uses %}
+              <tr>
+                <td><code class="upi-code">{{ c.code }}</code></td>
+                <td>
+                  {% if c.discount_type == 'percent' %}
+                    <strong>{{ "%.0f"|format(c.discount_value) }}% OFF</strong>
+                  {% else %}
+                    <strong>&#8377;{{ "%.2f"|format(c.discount_value) }} OFF</strong>
+                  {% endif %}
+                </td>
+                <td>{{ c.used_count }} / {{ c.max_uses }}</td>
+                <td>
+                  {% if exhausted %}
+                    <span class="avail-badge avail-low">Expired (Limit Reached)</span>
+                  {% elif c.is_active %}
+                    <span class="avail-badge avail-high">Active ({{ c.max_uses - c.used_count }} left)</span>
+                  {% else %}
+                    <span class="avail-badge avail-out">Inactive</span>
+                  {% endif %}
+                </td>
+                <td>
+                  <form method="post" action="{{ url_for('admin_toggle_coupon', coupon_id=c.id) }}">
+                    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="btn btn-outline btn-xs">
+                      {{ 'Disable' if c.is_active else 'Enable' }}
+                    </button>
+                  </form>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="empty-state mt-12">
+        <h3>No coupons created yet</h3>
+        <p class="muted">Create your first random discount coupon on the left.</p>
+      </div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

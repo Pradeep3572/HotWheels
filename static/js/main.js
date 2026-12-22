@@ -150,6 +150,90 @@ document.addEventListener("DOMContentLoaded", () => {
     costInp.addEventListener("input", updateProfitPreview);
   }
 
+  // Bulk Drop: + Add Car, Remove Car, Custom Category/Scale, & Live Counter
+  const bulkContainer = document.getElementById("bulk-cars-container");
+  const bulkAddBtn = document.getElementById("bulk-add-car-btn");
+  const bulkCountLbl = document.getElementById("bulk-count-label");
+  if (bulkContainer && bulkAddBtn) {
+    const syncBulkCards = () => {
+      const cards = bulkContainer.querySelectorAll(".bulk-car-item");
+      cards.forEach((card, idx) => {
+        card.setAttribute("data-bulk-idx", String(idx));
+        const title = card.querySelector(".bulk-car-title");
+        if (title) title.textContent = `Car #${idx + 1}`;
+        const removeBtn = card.querySelector(".bulk-remove-btn");
+        if (removeBtn) removeBtn.classList.toggle("hidden", cards.length === 1);
+        const photoInp = card.querySelector(".bulk-photo-input");
+        if (photoInp) photoInp.setAttribute("name", `bulk_images_${idx}`);
+      });
+      if (bulkCountLbl) {
+        bulkCountLbl.textContent = `${cards.length} car${cards.length === 1 ? "" : "s"} ready to push live`;
+      }
+    };
+
+    bulkContainer.addEventListener("change", (e) => {
+      const target = e.target;
+      if (!(target instanceof HTMLElement)) return;
+      const card = target.closest(".bulk-car-item");
+      if (!card) return;
+      if (target.classList.contains("bulk-cat-select")) {
+        const customCat = card.querySelector(".bulk-custom-cat");
+        if (customCat) {
+          const isCust = target.value === "__custom__";
+          customCat.classList.toggle("hidden", !isCust);
+          customCat.required = isCust;
+        }
+      }
+      if (target.classList.contains("bulk-scale-select")) {
+        const customScale = card.querySelector(".bulk-custom-scale");
+        if (customScale) {
+          const isOther = target.value === "Other";
+          customScale.classList.toggle("hidden", !isOther);
+          customScale.required = isOther;
+        }
+      }
+    });
+
+    bulkContainer.addEventListener("click", (e) => {
+      const btn = e.target instanceof HTMLElement ? e.target.closest(".bulk-remove-btn") : null;
+      if (!btn) return;
+      const card = btn.closest(".bulk-car-item");
+      if (card && bulkContainer.querySelectorAll(".bulk-car-item").length > 1) {
+        card.remove();
+        syncBulkCards();
+      }
+    });
+
+    bulkAddBtn.addEventListener("click", () => {
+      const first = bulkContainer.querySelector(".bulk-car-item");
+      if (!first) return;
+      const clone = first.cloneNode(true);
+      clone.querySelectorAll("input").forEach((inp) => {
+        if (inp.type === "file") {
+          inp.value = "";
+        } else if (inp.name === "bulk_quantity") {
+          inp.value = "1";
+        } else if (inp.name === "bulk_year") {
+          inp.value = "2025";
+        } else if (inp.name === "bulk_series") {
+          inp.value = "Mainline";
+        } else if (inp.name === "bulk_color") {
+          inp.value = "Flame Red";
+        } else {
+          inp.value = "";
+        }
+      });
+      clone.querySelectorAll(".bulk-custom-cat, .bulk-custom-scale").forEach((el) => {
+        el.classList.add("hidden");
+        el.required = false;
+      });
+      bulkContainer.appendChild(clone);
+      syncBulkCards();
+    });
+
+    syncBulkCards();
+  }
+
   // Toggle Delhivery tracking & reason inputs on Admin Transactions status dropdown
   document.querySelectorAll(".status-action-form").forEach((form) => {
     const select = form.querySelector(".order-status-select");
@@ -169,6 +253,59 @@ document.addEventListener("DOMContentLoaded", () => {
     select.addEventListener("change", syncFields);
     syncFields();
   });
+
+  // In-page Single Drop / Bulk Drop mode switcher on Add Car page
+  const singlePanel = document.getElementById("single-drop-panel");
+  const bulkPanel = document.getElementById("bulk-drop-panel");
+  document.querySelectorAll("[data-drop-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = btn.getAttribute("data-drop-mode");
+      if (!singlePanel || !bulkPanel) return;
+      const isBulk = mode === "bulk";
+      singlePanel.classList.toggle("hidden", isBulk);
+      bulkPanel.classList.toggle("hidden", !isBulk);
+      document.querySelectorAll("[data-drop-mode]").forEach((b) => {
+        b.classList.toggle("active", b.getAttribute("data-drop-mode") === mode);
+      });
+      if (window.history && window.history.replaceState) {
+        const url = new URL(window.location.href);
+        url.searchParams.set("mode", mode);
+        window.history.replaceState({}, "", url.toString());
+      }
+    });
+  });
+
+  // Quick Edit modal handler
+  const qeModal = document.getElementById("quick-edit-modal");
+  const qeForm = document.getElementById("quick-edit-form");
+  if (qeModal && qeForm) {
+    const qeSub = document.getElementById("qe-car-subtitle");
+    const qePrice = document.getElementById("qe-price");
+    const qeCost = document.getElementById("qe-cost-price");
+    const qeQty = document.getElementById("qe-quantity");
+    const qeEta = document.getElementById("qe-eta");
+    const qePo = document.getElementById("qe-po-deadline");
+
+    document.querySelectorAll("[data-quick-edit]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        qeForm.action = btn.getAttribute("data-url") || "";
+        if (qeSub) qeSub.textContent = btn.getAttribute("data-name") || "";
+        if (qePrice) qePrice.value = btn.getAttribute("data-price") || "";
+        if (qeCost) qeCost.value = btn.getAttribute("data-cost-price") || "";
+        if (qeQty) qeQty.value = btn.getAttribute("data-quantity") || "0";
+        if (qeEta) qeEta.value = btn.getAttribute("data-eta") || "";
+        if (qePo) qePo.value = btn.getAttribute("data-po-deadline") || "";
+        qeModal.classList.remove("hidden");
+      });
+    });
+
+    document.querySelectorAll("[data-close-quick-edit]").forEach((btn) => {
+      btn.addEventListener("click", () => qeModal.classList.add("hidden"));
+    });
+    qeModal.addEventListener("click", (e) => {
+      if (e.target === qeModal) qeModal.classList.add("hidden");
+    });
+  }
 
   // Prevent accidental double-click on checkout submit (backend also enforces idempotency)
   const checkoutForm = document.getElementById("checkout-form");

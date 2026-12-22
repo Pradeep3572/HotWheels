@@ -1,0 +1,46 @@
+<div class="sheet-backdrop hidden" id="quick-edit-modal" role="dialog" aria-modal="true" aria-labelledby="qe-title">
+  <div class="qe-modal-card">
+    <div class="qe-modal-head">
+      <div>
+        <h3 id="qe-title">Quick Edit</h3>
+        <p class="qe-subtitle muted" id="qe-car-subtitle">Car Name</p>
+      </div>
+      <button type="button" class="btn btn-ghost btn-xs" data-close-quick-edit aria-label="Close Quick Edit">&times;</button>
+    </div>
+
+    <form method="post" id="quick-edit-form" action="" class="stack-form">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="next" value="{{ request.full_path }}">
+
+      <div class="field">
+        <label class="field-cap" for="qe-price">PRICE (&#8377;)</label>
+        <input id="qe-price" type="number" step="0.01" min="0" name="price" required class="input input-dark input-qe-focus">
+      </div>
+
+      <div class="field">
+        <label class="field-cap" for="qe-cost-price">COST PRICE (&#8377;) OPTIONAL</label>
+        <input id="qe-cost-price" type="number" step="0.01" min="0" name="cost_price" placeholder="e.g. 850" class="input input-dark">
+      </div>
+
+      <div class="field">
+        <label class="field-cap" for="qe-quantity">STOCK QUANTITY</label>
+        <input id="qe-quantity" type="number" min="0" name="quantity" required class="input input-dark">
+      </div>
+
+      <div class="field">
+        <label class="field-cap" for="qe-eta">ETA (OPTIONAL)</label>
+        <input id="qe-eta" type="text" name="eta" placeholder="e.g. Q4 2024" class="input input-dark">
+      </div>
+
+      <div class="field">
+        <label class="field-cap" for="qe-po-deadline">PO DEADLINE (OPTIONAL)</label>
+        <input id="qe-po-deadline" type="date" name="po_deadline" class="input input-dark">
+      </div>
+
+      <div class="qe-actions">
+        <button type="button" class="btn btn-qe-cancel" data-close-quick-edit>Cancel</button>
+        <button type="submit" class="btn btn-drop">Save Changes</button>
+      </div>
+    </form>
+  </div>
+</div>

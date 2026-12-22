@@ -20,6 +20,9 @@
   >
     <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
+    {% if applied_coupon %}
+      <input type="hidden" name="coupon_code" value="{{ applied_coupon.code }}">
+    {% endif %}
 
     <section class="checkout-section">
       <h3>1. Delivery Details</h3>
@@ -175,6 +178,39 @@
       {% endfor %}
     </div>
     <hr class="divider">
+
+    <!-- Coupon Code Box -->
+    <div class="coupon-box">
+      {% if applied_coupon %}
+        <div class="coupon-applied-row">
+          <div>
+            <span class="avail-badge avail-high">Coupon Applied: <code>{{ applied_coupon.code }}</code></span>
+          </div>
+          <form method="post" action="{{ url_for('checkout_remove_coupon') }}">
+            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="btn btn-danger-ghost btn-xs">Remove</button>
+          </form>
+        </div>
+      {% else %}
+        <form method="post" action="{{ url_for('checkout_apply_coupon') }}" class="decision-form">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+          <input type="text" name="coupon_code" placeholder="Enter coupon (e.g., HW-XXXXXX)" class="input input-xs-wide" style="flex:1; text-transform:uppercase;">
+          <button type="submit" class="btn btn-outline btn-sm">Apply</button>
+        </form>
+      {% endif %}
+    </div>
+
+    <hr class="divider">
+    <div class="summary-row">
+      <span>Subtotal</span>
+      <span>&#8377;{{ "%.2f"|format(subtotal) }}</span>
+    </div>
+    {% if discount_amount > 0 %}
+      <div class="summary-row profit-val">
+        <span>Coupon Discount</span>
+        <strong>&minus;&#8377;{{ "%.2f"|format(discount_amount) }}</strong>
+      </div>
+    {% endif %}
     <div class="summary-row total-row">
       <span>Payable Now</span>
       <strong>&#8377;{{ "%.2f"|format(total) }}</strong>

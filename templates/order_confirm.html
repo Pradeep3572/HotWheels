@@ -72,6 +72,12 @@
       <h3>Transaction Details</h3>
       <div class="kv-row"><span>UTR / Ref ID</span><strong><code>{{ order.transaction_ref }}</code></strong></div>
       <div class="kv-row"><span>UPI App</span><span>{{ order.payment_app }}</span></div>
+      {% if order.coupon_code %}
+        <div class="kv-row">
+          <span>Coupon ({{ order.coupon_code }})</span>
+          <strong class="profit-val">&minus;&#8377;{{ "%.2f"|format(order.discount_amount or 0) }}</strong>
+        </div>
+      {% endif %}
       <div class="kv-row"><span>Idempotency Key</span><code>{{ order.idempotency_key }}</code></div>
       {% if order.payment_notes %}
         <div class="kv-row"><span>Notes</span><span>{{ order.payment_notes }}</span></div>

@@ -30,6 +30,13 @@
         placeholder="Search car, series, color..."
         class="input search-input"
       >
+      <button type="submit" class="btn btn-primary">Search</button>
+      {% if filters.q or filters.category != 'All' or filters.condition != 'All' or filters.availability != 'all' or filters.type != 'all' %}
+        <a href="{{ url_for('index') }}" class="btn btn-ghost">Reset</a>
+      {% endif %}
+    </div>
+
+    <div class="filter-scroll-row">
       <select name="type" class="input select-sm" aria-label="Filter by listing type">
         <option value="all" {% if filters.type == 'all' %}selected{% endif %}>All Listings</option>
         <option value="standard" {% if filters.type == 'standard' %}selected{% endif %}>Ready Stock</option>
@@ -54,10 +61,6 @@
         <option value="price_desc" {% if filters.sort == 'price_desc' %}selected{% endif %}>Price: High-Low</option>
         <option value="qty_desc" {% if filters.sort == 'qty_desc' %}selected{% endif %}>Most Stock</option>
       </select>
-      <button type="submit" class="btn btn-primary">Search</button>
-      {% if filters.q or filters.category != 'All' or filters.condition != 'All' or filters.availability != 'all' or filters.type != 'all' %}
-        <a href="{{ url_for('index') }}" class="btn btn-ghost">Reset</a>
-      {% endif %}
     </div>
 
     <div class="category-chips">
@@ -141,9 +144,6 @@
           <div class="car-footer">
             <div class="price-stack">
               <div class="price-tag">&#8377;{{ "%.2f"|format(car.pricing.payable_unit_price) }}</div>
-              {% if car.mrp and car.mrp > car.pricing.full_unit_price and not car.is_prebook %}
-                <span class="mrp-strike">&#8377;{{ "%.0f"|format(car.mrp) }}</span>
-              {% endif %}
             </div>
             <div class="car-card-actions">
               <a href="{{ url_for('product_detail', product_id=car.id) }}" target="_blank" rel="noopener" class="btn btn-outline btn-xs" title="Open full description in new tab">

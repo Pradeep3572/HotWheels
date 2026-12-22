@@ -31,6 +31,20 @@
             {% else %}
               <span class="avail-badge avail-limited">Awaiting Arrival (Pre-Order)</span>
             {% endif %}
+            <button
+              type="button"
+              class="btn btn-primary btn-xs"
+              data-quick-edit
+              data-url="{{ url_for('admin_update_product', product_id=pb.id) }}"
+              data-name="{{ pb.car_name }}"
+              data-price="{{ '%.2f'|format(pb.price) }}"
+              data-cost-price="{{ '%.2f'|format(pb.cost_price) if pb.cost_price else '' }}"
+              data-quantity="{{ pb.quantity }}"
+              data-eta="{{ pb.eta or '' }}"
+              data-po-deadline="{{ pb.po_deadline or '' }}"
+            >
+              Quick Edit
+            </button>
             <a href="{{ url_for('admin_edit_product', product_id=pb.id) }}" class="btn btn-outline btn-xs">Edit Car</a>
           </div>
         </div>
@@ -111,4 +125,6 @@
     </div>
   {% endif %}
 </section>
+
+{% include "admin/_quick_edit_modal.html" %}
 {% endblock %}

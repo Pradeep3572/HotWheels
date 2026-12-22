@@ -10,6 +10,20 @@
     <p class="muted small">Edit pricing, cost price, packaging, scale, condition, pre-booking options, and manage up to {{ max_images }} photos &amp; {{ max_videos }} videos.</p>
   </div>
   <div class="car-card-actions">
+    <button
+      type="button"
+      class="btn btn-primary btn-sm"
+      data-quick-edit
+      data-url="{{ url_for('admin_update_product', product_id=product.id) }}"
+      data-name="{{ product.car_name }}"
+      data-price="{{ '%.2f'|format(product.price) }}"
+      data-cost-price="{{ '%.2f'|format(product.cost_price) if product.cost_price else '' }}"
+      data-quantity="{{ product.quantity }}"
+      data-eta="{{ product.eta or '' }}"
+      data-po-deadline="{{ product.po_deadline or '' }}"
+    >
+      Quick Edit
+    </button>
     <a href="{{ url_for('product_detail', product_id=product.id) }}" target="_blank" rel="noopener" class="btn btn-outline btn-sm">View Product Page &#8599;</a>
     <a href="{{ url_for('admin_inventory') }}" class="btn btn-ghost btn-sm">Back to Inventory</a>
   </div>
@@ -61,52 +75,51 @@
 
       {% set cur_scale = product.scale or '1:64' %}
       {% set is_custom_scale = cur_scale not in ('1:64', '1:43', '1:18', '1:24') %}
-      <div class="field">
-        <label class="field-cap">SCALE</label>
-        <button type="button" class="sheet-trigger" data-open-sheet="edit-scale-sheet">
-          <span id="edit-scale-label">{{ cur_scale }}</span>
-          <span class="muted">&#9662;</span>
-        </button>
+      <div class="form-grid">
+        <div class="field">
+          <label class="field-cap">SCALE</label>
+          <button type="button" class="sheet-trigger" data-open-sheet="edit-scale-sheet">
+            <span id="edit-scale-label">{{ cur_scale }}</span>
+            <span class="muted">&#9662;</span>
+          </button>
 
-        <div class="sheet-backdrop hidden" id="edit-scale-sheet" role="dialog" aria-label="Select Scale">
-          <div class="sheet-card">
-            <div class="sheet-head">
-              <strong>Select Scale</strong>
-              <button type="button" class="btn btn-ghost btn-xs" data-close-sheet="edit-scale-sheet">Done</button>
+          <div class="sheet-backdrop hidden" id="edit-scale-sheet" role="dialog" aria-label="Select Scale">
+            <div class="sheet-card">
+              <div class="sheet-head">
+                <strong>Select Scale</strong>
+                <button type="button" class="btn btn-ghost btn-xs" data-close-sheet="edit-scale-sheet">Done</button>
+              </div>
+              <div class="sheet-list">
+                {% for sc in car_scales %}
+                  <label class="sheet-row">
+                    <span>{{ sc }}</span>
+                    <input
+                      type="radio"
+                      name="scale"
+                      value="{{ sc }}"
+                      data-scale-target="edit-scale-label"
+                      data-custom-scale="edit-custom-scale-wrap"
+                      {% if (sc == cur_scale) or (sc == 'Other' and is_custom_scale) %}checked{% endif %}
+                    >
+                    <span class="sheet-radio-dot"></span>
+                  </label>
+                {% endfor %}
+              </div>
             </div>
-            <div class="sheet-list">
-              {% for sc in car_scales %}
-                <label class="sheet-row">
-                  <span>{{ sc }}</span>
-                  <input
-                    type="radio"
-                    name="scale"
-                    value="{{ sc }}"
-                    data-scale-target="edit-scale-label"
-                    data-custom-scale="edit-custom-scale-wrap"
-                    {% if (sc == cur_scale) or (sc == 'Other' and is_custom_scale) %}checked{% endif %}
-                  >
-                  <span class="sheet-radio-dot"></span>
-                </label>
-              {% endfor %}
-            </div>
+          </div>
+
+          <div class="field {% if not is_custom_scale %}hidden{% endif %} mt-8" id="edit-custom-scale-wrap">
+            <input type="text" name="custom_scale" value="{{ cur_scale if is_custom_scale else '' }}" placeholder="Enter custom scale" class="input input-dark">
           </div>
         </div>
 
-        <div class="field {% if not is_custom_scale %}hidden{% endif %} mt-8" id="edit-custom-scale-wrap">
-          <input type="text" name="custom_scale" value="{{ cur_scale if is_custom_scale else '' }}" placeholder="Enter custom scale" class="input input-dark">
-        </div>
-      </div>
-
-      <div class="selector-box">
-        <div class="selector-head">CONDITION</div>
-        <div class="pill-grid pill-grid-2">
-          {% for cond in conditions %}
-            <label class="pill-option">
-              <input type="radio" name="condition" value="{{ cond }}" {% if product.condition == cond %}checked{% endif %}>
-              <span class="pill-face">{{ 'New / Sealed' if cond == 'Sealed' else 'Open Piece' }}</span>
-            </label>
-          {% endfor %}
+        <div class="field">
+          <label class="field-cap" for="condition">CONDITION *</label>
+          <select id="condition" name="condition" required class="input input-dark">
+            {% for cond in conditions %}
+              <option value="{{ cond }}" {% if product.condition == cond %}selected{% endif %}>{{ cond }}</option>
+            {% endfor %}
+          </select>
         </div>
       </div>
 
@@ -116,23 +129,19 @@
           <input id="model_number" type="text" name="model_number" value="{{ product.model_number or '' }}" placeholder="e.g., MGT00123" class="input input-dark">
         </div>
         <div class="field">
-          <label class="field-cap" for="mrp">MRP (&#8377;)</label>
-          <input id="mrp" type="number" step="0.01" min="0" name="mrp" value="{{ '%.2f'|format(product.mrp or 0) }}" class="input input-dark">
+          <label class="field-cap" for="quantity">STOCK COUNT *</label>
+          <input id="quantity" type="number" min="0" name="quantity" value="{{ product.quantity }}" required class="input input-dark">
         </div>
       </div>
 
-      <div class="form-grid-3">
+      <div class="form-grid">
         <div class="field">
-          <label class="field-cap accent-cap" for="price">YOUR PRICE (&#8377;) *</label>
+          <label class="field-cap accent-cap" for="price">PRICE (&#8377;) *</label>
           <input id="price" type="number" step="0.01" min="0" name="price" value="{{ '%.2f'|format(product.price) }}" required class="input input-dark input-profit-sell">
         </div>
         <div class="field">
           <label class="field-cap" for="cost_price">COST PRICE (&#8377;)</label>
           <input id="cost_price" type="number" step="0.01" min="0" name="cost_price" value="{{ '%.2f'|format(product.cost_price or 0) }}" class="input input-dark input-profit-cost">
-        </div>
-        <div class="field">
-          <label class="field-cap" for="quantity">STOCK COUNT *</label>
-          <input id="quantity" type="number" min="0" name="quantity" value="{{ product.quantity }}" required class="input input-dark">
         </div>
       </div>
 
@@ -191,6 +200,17 @@
 
       <div class="form-grid">
         <div class="field">
+          <label class="field-cap" for="eta">ETA (OPTIONAL)</label>
+          <input id="eta" type="text" name="eta" value="{{ product.eta or '' }}" placeholder="e.g., Q4 2025" class="input input-dark">
+        </div>
+        <div class="field">
+          <label class="field-cap" for="po_deadline">PO DEADLINE (OPTIONAL)</label>
+          <input id="po_deadline" type="date" name="po_deadline" value="{{ product.po_deadline or '' }}" class="input input-dark">
+        </div>
+      </div>
+
+      <div class="form-grid">
+        <div class="field">
           <label class="field-cap" for="product_images">ADD PHOTOS (UP TO {{ max_images }} TOTAL)</label>
           <input id="product_images" type="file" name="product_images" accept=".png,.jpg,.jpeg,.webp" multiple class="input input-dark file-input">
         </div>
@@ -241,4 +261,6 @@
     {% endif %}
   </section>
 </div>
+
+{% include "admin/_quick_edit_modal.html" %}
 {% endblock %}

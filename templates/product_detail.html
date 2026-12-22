@@ -96,9 +96,6 @@
     {% else %}
       <div class="pdp-price-row mb-12">
         <div class="pdp-price">&#8377;{{ "%.2f"|format(product.price) }}</div>
-        {% if product.mrp and product.mrp > product.price %}
-          <span class="mrp-strike">&#8377;{{ "%.2f"|format(product.mrp) }}</span>
-        {% endif %}
       </div>
     {% endif %}
 
@@ -122,6 +119,12 @@
           <tr><th>Series</th><td>{{ product.series }}</td></tr>
           <tr><th>Release Year</th><td>{{ product.year }}</td></tr>
           <tr><th>Color / Finish</th><td>{{ product.color }}</td></tr>
+          {% if product.eta %}
+            <tr><th>ETA</th><td>{{ product.eta }}</td></tr>
+          {% endif %}
+          {% if product.po_deadline %}
+            <tr><th>PO Deadline</th><td>{{ product.po_deadline }}</td></tr>
+          {% endif %}
           <tr><th>Availability</th><td>{{ product.availability.label }} ({{ product.quantity }} {{ 'slots' if product.is_prebook else 'units' }})</td></tr>
         </tbody>
       </table>

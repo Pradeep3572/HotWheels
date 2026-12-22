@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Payment &amp; Email Setup — HotWheels Admin{% endblock %}
+
+{% block content %}
+{% include "admin/_admin_nav.html" %}
+
+<div class="auth-shell" style="max-width: 620px; margin-top: 8px;">
+  <section class="card">
+    <h2>Payment (UPI) &amp; Resend Email Setup</h2>
+    <p class="muted small mb-12">
+      UPI ID is shown to buyers at checkout. Emails send via Resend (<code>{{ resend_from }}</code>, Reply-To: <code>{{ admin_gmail }}</code>).
+      <br>Status:
+      {% if resend_ready %}
+        <span class="avail-badge avail-high">Resend Ready</span>
+      {% else %}
+        <span class="avail-badge avail-low">API Key Needed</span>
+      {% endif %}
+    </p>
+
+    <form method="post" action="{{ url_for('admin_update_upi') }}" class="stack-form">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <div class="field">
+        <label for="upi_id">Seller UPI ID *</label>
+        <input id="upi_id" type="text" name="upi_id" value="{{ settings.get('upi_id', '') }}" placeholder="yourname@okaxis" required class="input">
+      </div>
+      <div class="field">
+        <label for="payee_name">Payee / Store Name</label>
+        <input id="payee_name" type="text" name="payee_name" value="{{ settings.get('payee_name', '') }}" required class="input">
+      </div>
+      <div class="field">
+        <label for="store_note">Checkout Payment Note</label>
+        <input id="store_note" type="text" name="store_note" value="{{ settings.get('store_note', '') }}" class="input">
+      </div>
+      <hr class="divider">
+      <div class="field">
+        <label for="admin_notify_email">Admin Alert &amp; Reply-To Gmail</label>
+        <input id="admin_notify_email" type="email" name="admin_notify_email" value="{{ admin_gmail }}" required class="input">
+      </div>
+      <div class="field">
+        <label for="resend_from_email">Resend From Email</label>
+        <input id="resend_from_email" type="email" name="resend_from_email" value="{{ resend_from }}" required class="input">
+        <small class="hint">Use <code>onboarding@resend.dev</code> unless you verify your own custom domain in Resend.</small>
+      </div>
+      <div class="field">
+        <label for="resend_api_key">Resend API Key</label>
+        <input
+          id="resend_api_key"
+          type="password"
+          name="resend_api_key"
+          placeholder="{{ 'Saved (leave blank to keep)' if resend_ready else 'Paste re_... API key' }}"
+          class="input"
+        >
+      </div>
+      <button type="submit" class="btn btn-primary btn-block">Save Payment &amp; Email Settings</button>
+    </form>
+
+    <form method="post" action="{{ url_for('admin_send_test_email') }}" class="mt-12 stack-form">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <div class="decision-form">
+        <input type="email" name="test_recipient" value="{{ admin_gmail }}" placeholder="Test recipient email" class="input input-xs-wide" style="flex:1;">
+        <button type="submit" class="btn btn-outline btn-sm">Send Test Email</button>
+      </div>
+    </form>
+  </section>
+</div>
+{% endblock %}

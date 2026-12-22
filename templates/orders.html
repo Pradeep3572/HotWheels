@@ -33,6 +33,9 @@
           <span>UTR: <code>{{ order.transaction_ref }}</code></span>
           <span>Paid To: <code>{{ order.upi_id_used }}</code></span>
           <span>Via: {{ order.payment_app }}</span>
+          {% if order.coupon_code %}
+            <span class="profit-val">Coupon {{ order.coupon_code }} (&minus;&#8377;{{ "%.2f"|format(order.discount_amount or 0) }})</span>
+          {% endif %}
           {% if order.tracking_number %}
             <span>Tracking ({{ order.courier_name or 'Delhivery app' }}): <code>{{ order.tracking_number }}</code></span>
           {% endif %}

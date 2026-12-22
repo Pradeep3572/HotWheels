@@ -1,5 +1,7 @@
 import os
+import secrets
 import sqlite3
+import string
 import uuid
 from functools import wraps
 from urllib.parse import quote
@@ -357,8 +359,11 @@ def create_app(test_config: dict | None = None) -> Flask:
             params.append(category)
 
         if condition in CAR_CONDITIONS:
-            query += " AND condition = ?"
-            params.append(condition)
+            if condition in ("Sealed", "New/Sealed"):
+                query += " AND condition IN ('Sealed', 'New/Sealed')"
+            else:
+                query += " AND condition = ?"
+                params.append(condition)
 
         if listing_type == "prebook":
             query += " AND is_prebook = 1"
@@ -718,8 +723,67 @@ def create_app(test_config: dict | None = None) -> Flask:
         return redirect(url_for("index"))
 
     # ------------------------------------------------------------------
-    # Checkout & Idempotent Order Submission (All Fields + SS Required)
+    # Checkout, Coupons & Idempotent Order Submission
     # ------------------------------------------------------------------
+    def _compute_coupon_discount(coupon_row: sqlite3.Row | dict, subtotal: float) -> float:
+        if not coupon_row or subtotal <= 0:
+            return 0.0
+        val = float(coupon_row["discount_value"] or 0)
+        if coupon_row["discount_type"] == "percent":
+            disc = round(subtotal * (min(100.0, val) / 100.0), 2)
+        else:
+            disc = round(min(subtotal, val), 2)
+        return max(0.0, min(subtotal, disc))
+
+    def _active_session_coupon(db: sqlite3.Connection, subtotal: float) -> tuple[dict | None, float, str]:
+        raw_code = (session.get("applied_coupon_code") or "").strip().upper()
+        if not raw_code:
+            return None, 0.0, ""
+        row = db.execute("SELECT * FROM coupons WHERE code = ?", (raw_code,)).fetchone()
+        if not row or not row["is_active"] or row["used_count"] >= row["max_uses"]:
+            session.pop("applied_coupon_code", None)
+            return None, 0.0, "Coupon code has expired or reached its usage limit."
+        disc = _compute_coupon_discount(row, subtotal)
+        return dict(row), disc, ""
+
+    @app.route("/checkout/apply-coupon", methods=["POST"])
+    @buyer_required
+    def checkout_apply_coupon():
+        db = get_db()
+        code = request.form.get("coupon_code", "").strip().upper()
+        if not code:
+            session.pop("applied_coupon_code", None)
+            flash("Please enter a coupon code.", "warning")
+            return redirect(url_for("checkout"))
+
+        row = db.execute("SELECT * FROM coupons WHERE code = ?", (code,)).fetchone()
+        if not row or not row["is_active"]:
+            session.pop("applied_coupon_code", None)
+            flash("Invalid or inactive coupon code.", "danger")
+            return redirect(url_for("checkout"))
+        if row["used_count"] >= row["max_uses"]:
+            session.pop("applied_coupon_code", None)
+            flash(f"Coupon {code} has expired (all {row['max_uses']} uses claimed).", "warning")
+            return redirect(url_for("checkout"))
+
+        session["applied_coupon_code"] = code
+        session["checkout_idempotency_key"] = str(uuid.uuid4())
+        desc = (
+            f"{row['discount_value']:.0f}% OFF"
+            if row["discount_type"] == "percent"
+            else f"₹{row['discount_value']:.2f} OFF"
+        )
+        flash(f"Coupon {code} applied ({desc})!", "success")
+        return redirect(url_for("checkout"))
+
+    @app.route("/checkout/remove-coupon", methods=["POST"])
+    @buyer_required
+    def checkout_remove_coupon():
+        session.pop("applied_coupon_code", None)
+        session["checkout_idempotency_key"] = str(uuid.uuid4())
+        flash("Coupon removed.", "info")
+        return redirect(url_for("checkout"))
+
     @app.route("/checkout", methods=["GET", "POST"])
     @buyer_required
     def checkout():
@@ -730,13 +794,18 @@ def create_app(test_config: dict | None = None) -> Flask:
         payee_name = settings.get("payee_name", "HotWheels Diecast Vault")
 
         if request.method == "GET":
-            items, total, has_stock_issue = build_cart_details(db)
+            items, subtotal, has_stock_issue = build_cart_details(db)
             if not items:
                 flash("Your cart is empty. Browse Hot Wheels cars and add items first.", "info")
                 return redirect(url_for("index"))
             if has_stock_issue:
                 flash("Some items in your cart exceed current stock. Please review your cart.", "warning")
                 return redirect(url_for("cart_view"))
+
+            coupon, discount_amount, coupon_err = _active_session_coupon(db, subtotal)
+            if coupon_err:
+                flash(coupon_err, "warning")
+            final_total = round(max(0.0, subtotal - discount_amount), 2)
 
             idem_key = session.get("checkout_idempotency_key")
             if not idem_key:
@@ -745,13 +814,16 @@ def create_app(test_config: dict | None = None) -> Flask:
 
             upi_uri = (
                 f"upi://pay?pa={quote(upi_id)}&pn={quote(payee_name)}"
-                f"&am={total:.2f}&cu=INR&tn={quote('HotWheels Order')}"
+                f"&am={final_total:.2f}&cu=INR&tn={quote('HotWheels Order')}"
             )
             qr_svg = generate_qr_svg(upi_uri)
             return render_template(
                 "checkout.html",
                 items=items,
-                total=total,
+                subtotal=subtotal,
+                discount_amount=discount_amount,
+                applied_coupon=coupon,
+                total=final_total,
                 upi_id=upi_id,
                 payee_name=payee_name,
                 upi_uri=upi_uri,
@@ -775,6 +847,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                 abort(409, description="Idempotency key belongs to another user.")
             enriched = _enrich_order_for_view(db, existing_order)
             save_cart_dict({})
+            session.pop("applied_coupon_code", None)
             session["checkout_idempotency_key"] = str(uuid.uuid4())
             return render_template(
                 "order_confirm.html",
@@ -783,13 +856,29 @@ def create_app(test_config: dict | None = None) -> Flask:
                 idempotent_replay=True,
             )
 
-        items, total, has_stock_issue = build_cart_details(db)
+        items, subtotal, has_stock_issue = build_cart_details(db)
         if not items:
             flash("Your cart is empty.", "warning")
             return redirect(url_for("index"))
         if has_stock_issue:
             flash("Stock changed while checking out. Please adjust your cart.", "warning")
             return redirect(url_for("cart_view"))
+
+        # Accept either session-applied coupon or inline form coupon_code
+        form_coupon = request.form.get("coupon_code", "").strip().upper()
+        requested_coupon = form_coupon or (session.get("applied_coupon_code") or "").strip().upper()
+        coupon_row, discount_amount, coupon_err = _active_session_coupon(db, subtotal)
+        if form_coupon and form_coupon != (session.get("applied_coupon_code") or "").strip().upper():
+            c_row = db.execute("SELECT * FROM coupons WHERE code = ?", (form_coupon,)).fetchone()
+            if not c_row or not c_row["is_active"] or c_row["used_count"] >= c_row["max_uses"]:
+                coupon_row = None
+                discount_amount = 0.0
+                coupon_err = f"Coupon {form_coupon} is invalid or expired."
+            else:
+                coupon_row = dict(c_row)
+                discount_amount = _compute_coupon_discount(c_row, subtotal)
+                coupon_err = ""
+        final_total = round(max(0.0, subtotal - discount_amount), 2)
 
         shipping_name = request.form.get("shipping_name", "").strip()
         shipping_phone = request.form.get("shipping_phone", "").strip()
@@ -799,6 +888,8 @@ def create_app(test_config: dict | None = None) -> Flask:
         payment_notes = request.form.get("payment_notes", "").strip()
 
         errors = []
+        if coupon_err and requested_coupon:
+            errors.append(coupon_err)
         if len(shipping_name) < 2:
             errors.append("Recipient full name is required.")
         if len(shipping_phone) < 7:
@@ -827,13 +918,16 @@ def create_app(test_config: dict | None = None) -> Flask:
                 flash(err, "danger")
             upi_uri = (
                 f"upi://pay?pa={quote(upi_id)}&pn={quote(payee_name)}"
-                f"&am={total:.2f}&cu=INR&tn={quote('HotWheels Order')}"
+                f"&am={final_total:.2f}&cu=INR&tn={quote('HotWheels Order')}"
             )
             return (
                 render_template(
                     "checkout.html",
                     items=items,
-                    total=total,
+                    subtotal=subtotal,
+                    discount_amount=discount_amount,
+                    applied_coupon=coupon_row,
+                    total=final_total,
                     upi_id=upi_id,
                     payee_name=payee_name,
                     upi_uri=upi_uri,
@@ -864,6 +958,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                     abort(409, description="Idempotency key belongs to another user.")
                 enriched = _enrich_order_for_view(db, locked_existing)
                 save_cart_dict({})
+                session.pop("applied_coupon_code", None)
                 session["checkout_idempotency_key"] = str(uuid.uuid4())
                 return render_template(
                     "order_confirm.html",
@@ -873,7 +968,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                 )
 
             verified_items = []
-            computed_total = 0.0
+            computed_subtotal = 0.0
             has_prebook = False
             has_standard = False
 
@@ -911,7 +1006,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                 balance_due = round(pricing["balance_unit"] * req_qty, 2)
                 cost_unit = round(float(fresh_prod["cost_price"] or 0), 2)
                 cost_line = round(cost_unit * req_qty, 2)
-                computed_total += line_total
+                computed_subtotal += line_total
 
                 verified_items.append(
                     {
@@ -933,22 +1028,50 @@ def create_app(test_config: dict | None = None) -> Flask:
                     }
                 )
 
+            computed_subtotal = round(computed_subtotal, 2)
+            applied_code = ""
+            applied_discount = 0.0
+            if requested_coupon:
+                c_locked = db.execute(
+                    "SELECT * FROM coupons WHERE code = ?", (requested_coupon,)
+                ).fetchone()
+                if not c_locked or not c_locked["is_active"] or c_locked["used_count"] >= c_locked["max_uses"]:
+                    raise ValueError(
+                        f"Coupon {requested_coupon} has expired (maximum redemptions reached)."
+                    )
+                c_upd = db.execute(
+                    """
+                    UPDATE coupons
+                    SET used_count = used_count + 1
+                    WHERE id = ? AND is_active = 1 AND used_count < max_uses
+                    """,
+                    (c_locked["id"],),
+                )
+                if c_upd.rowcount != 1:
+                    raise ValueError(f"Coupon {requested_coupon} has expired.")
+                applied_code = c_locked["code"]
+                applied_discount = _compute_coupon_discount(c_locked, computed_subtotal)
+
+            computed_total = round(max(0.0, computed_subtotal - applied_discount), 2)
             order_type = "mixed" if (has_prebook and has_standard) else ("prebook" if has_prebook else "standard")
-            computed_total = round(computed_total, 2)
             order_cur = db.execute(
                 """
                 INSERT INTO orders (
-                    order_code, user_id, idempotency_key, order_type, total_amount,
+                    order_code, user_id, idempotency_key, order_type,
+                    subtotal_amount, discount_amount, coupon_code, total_amount,
                     shipping_name, shipping_phone, shipping_address,
                     upi_id_used, transaction_ref, payment_app, payment_notes,
                     receipt_filename, status, courier_name, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending Verification', 'Delhivery app', ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending Verification', 'Delhivery app', ?)
                 """,
                 (
                     order_code,
                     user_id,
                     submitted_idem,
                     order_type,
+                    computed_subtotal,
+                    applied_discount,
+                    applied_code,
                     computed_total,
                     shipping_name,
                     shipping_phone,
@@ -996,8 +1119,9 @@ def create_app(test_config: dict | None = None) -> Flask:
             db.execute("ROLLBACK")
             if saved_receipt_path and os.path.exists(saved_receipt_path):
                 os.remove(saved_receipt_path)
+            session.pop("applied_coupon_code", None)
             flash(str(stock_err), "danger")
-            return redirect(url_for("cart_view"))
+            return redirect(url_for("checkout" if "Coupon" in str(stock_err) else "cart_view"))
         except Exception:
             db.execute("ROLLBACK")
             if saved_receipt_path and os.path.exists(saved_receipt_path):
@@ -1011,7 +1135,6 @@ def create_app(test_config: dict | None = None) -> Flask:
             db.execute("SELECT id, name, email FROM users WHERE id = ?", (user_id,)).fetchone()
         )
 
-        # Send email notification to Admin with complete payment & order details
         notify_admin_new_order(
             db,
             order=created_order,
@@ -1021,6 +1144,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         )
 
         save_cart_dict({})
+        session.pop("applied_coupon_code", None)
         session["checkout_idempotency_key"] = str(uuid.uuid4())
         flash(
             "Payment details & screenshot submitted! Admin has been notified and will email your confirmation.",
@@ -1348,9 +1472,12 @@ def create_app(test_config: dict | None = None) -> Flask:
         prebook_cnt = sum(1 for p in prods if int(p["is_prebook"]) == 1)
         total_users = db.execute("SELECT COUNT(*) AS c FROM users").fetchone()["c"]
         orders = db.execute(
-            "SELECT id, status, total_amount, balance_paid, balance_status FROM orders"
+            "SELECT id, status, discount_amount, total_amount, balance_paid, balance_status FROM orders"
         ).fetchall()
         pending_orders = sum(1 for o in orders if o["status"] == "Pending Verification")
+        active_coupons = db.execute(
+            "SELECT COUNT(*) AS c FROM coupons WHERE is_active = 1 AND used_count < max_uses"
+        ).fetchone()["c"]
 
         total_revenue = 0.0
         total_cost = 0.0
@@ -1370,10 +1497,10 @@ def create_app(test_config: dict | None = None) -> Flask:
                 (o["id"],),
             ).fetchone()
             order_cost = float(oi_agg["c_sum"] or 0)
-            full_val = float(oi_agg["f_sum"] or 0)
+            net_full_val = max(0.0, float(oi_agg["f_sum"] or 0) - float(o["discount_amount"] or 0))
             if order_cost > 0:
-                if full_val > 0:
-                    ratio = min(1.0, collected / full_val)
+                if net_full_val > 0:
+                    ratio = min(1.0, collected / net_full_val)
                     total_cost += order_cost * ratio
                 else:
                     total_cost += order_cost
@@ -1389,6 +1516,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             "total_users": total_users,
             "total_orders": len(orders),
             "pending_orders": pending_orders,
+            "active_coupons": active_coupons,
             "total_revenue": total_revenue,
             "total_cost": total_cost,
             "total_profit": total_profit,
@@ -1416,6 +1544,19 @@ def create_app(test_config: dict | None = None) -> Flask:
             admin_gmail=settings.get("admin_notify_email") or DEFAULT_ADMIN_GMAIL,
             resend_from=settings.get("resend_from_email") or DEFAULT_RESEND_FROM,
             resend_ready=resend_ready,
+        )
+
+    @app.route("/admin/add-car")
+    @admin_required
+    def admin_add_car():
+        db = get_db()
+        mode = request.args.get("mode", "single").strip().lower()
+        if mode not in ("single", "bulk"):
+            mode = "single"
+        return render_template(
+            "admin/add_car.html",
+            stats=_admin_stats(db),
+            mode=mode,
             categories=_all_categories(db),
             conditions=CAR_CONDITIONS,
             packaging_formats=PACKAGING_FORMATS,
@@ -1423,6 +1564,100 @@ def create_app(test_config: dict | None = None) -> Flask:
             max_images=MAX_PRODUCT_IMAGES,
             max_videos=MAX_PRODUCT_VIDEOS,
         )
+
+    @app.route("/admin/payment")
+    @admin_required
+    def admin_payment_settings():
+        db = get_db()
+        settings = get_settings(db)
+        resend_ready = bool(
+            (settings.get("resend_api_key") or os.environ.get("RESEND_API_KEY") or "").strip()
+        )
+        return render_template(
+            "admin/payment.html",
+            stats=_admin_stats(db),
+            settings=settings,
+            admin_gmail=settings.get("admin_notify_email") or DEFAULT_ADMIN_GMAIL,
+            resend_from=settings.get("resend_from_email") or DEFAULT_RESEND_FROM,
+            resend_ready=resend_ready,
+        )
+
+    def _generate_random_coupon_code(db: sqlite3.Connection, length: int = 6) -> str:
+        alphabet = string.ascii_uppercase + string.digits
+        for _ in range(25):
+            suffix = "".join(secrets.choice(alphabet) for _ in range(length))
+            candidate = f"HW-{suffix}"
+            exists = db.execute("SELECT id FROM coupons WHERE code = ?", (candidate,)).fetchone()
+            if not exists:
+                return candidate
+        return f"HW-{uuid.uuid4().hex[:6].upper()}"
+
+    @app.route("/admin/coupons")
+    @admin_required
+    def admin_coupons():
+        db = get_db()
+        coupons = [
+            dict(c)
+            for c in db.execute("SELECT * FROM coupons ORDER BY id DESC").fetchall()
+        ]
+        return render_template(
+            "admin/coupons.html",
+            stats=_admin_stats(db),
+            coupons=coupons,
+        )
+
+    @app.route("/admin/coupons/create", methods=["POST"])
+    @admin_required
+    def admin_create_coupon():
+        db = get_db()
+        discount_type = request.form.get("discount_type", "fixed").strip().lower()
+        if discount_type not in ("fixed", "percent"):
+            flash("Discount type must be fixed amount (₹) or percentage (%).", "danger")
+            return redirect(url_for("admin_coupons"))
+
+        try:
+            discount_value = round(float(request.form.get("discount_value", "0")), 2)
+            max_uses = int(request.form.get("max_uses", "1"))
+        except ValueError:
+            flash("Discount value and number of coupons must be valid numbers.", "danger")
+            return redirect(url_for("admin_coupons"))
+
+        if discount_value <= 0:
+            flash("Discount value must be greater than 0.", "danger")
+            return redirect(url_for("admin_coupons"))
+        if discount_type == "percent" and discount_value > 100:
+            flash("Percentage discount cannot exceed 100%.", "danger")
+            return redirect(url_for("admin_coupons"))
+        if max_uses <= 0:
+            flash("Number of coupons (max uses) must be at least 1.", "danger")
+            return redirect(url_for("admin_coupons"))
+
+        code = _generate_random_coupon_code(db)
+        db.execute(
+            """
+            INSERT INTO coupons (code, discount_type, discount_value, max_uses, used_count, is_active, created_at)
+            VALUES (?, ?, ?, ?, 0, 1, ?)
+            """,
+            (code, discount_type, discount_value, max_uses, utc_now_iso()),
+        )
+        desc = f"{discount_value:.0f}%" if discount_type == "percent" else f"₹{discount_value:.2f}"
+        flash(f"Created random coupon {code} ({desc} off, valid for first {max_uses} customers)!", "success")
+        return redirect(url_for("admin_coupons"))
+
+    @app.route("/admin/coupons/<int:coupon_id>/toggle", methods=["POST"])
+    @admin_required
+    def admin_toggle_coupon(coupon_id: int):
+        db = get_db()
+        row = db.execute("SELECT id, code, is_active FROM coupons WHERE id = ?", (coupon_id,)).fetchone()
+        if not row:
+            abort(404)
+        new_state = 0 if row["is_active"] else 1
+        db.execute("UPDATE coupons SET is_active = ? WHERE id = ?", (new_state, coupon_id))
+        flash(
+            f"Coupon {row['code']} {'activated' if new_state else 'deactivated'}.",
+            "info",
+        )
+        return redirect(url_for("admin_coupons"))
 
     @app.route("/admin/transactions")
     @admin_required
@@ -1602,7 +1837,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                 (row["id"],),
             ).fetchone()
             order_cost = float(oi_agg["c_sum"] or 0)
-            full_val = float(oi_agg["f_sum"] or 0)
+            full_val = max(0.0, float(oi_agg["f_sum"] or 0) - float(row["discount_amount"] or 0))
 
             def _calc_cost_share(amt: float) -> float:
                 if order_cost <= 0:
@@ -1763,7 +1998,7 @@ def create_app(test_config: dict | None = None) -> Flask:
 
         if "@" not in upi_id or len(upi_id) < 5:
             flash("Please enter a valid UPI ID (example: yourname@okaxis).", "danger")
-            return redirect(url_for("admin_dashboard"))
+            return redirect(url_for("admin_payment_settings"))
         if not payee_name:
             payee_name = "HotWheels Diecast Vault"
 
@@ -1781,7 +2016,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (k, v))
 
         flash(f"Saved UPI ID ({upi_id}) & Resend settings (From: {resend_from_email}).", "success")
-        return redirect(url_for("admin_dashboard"))
+        return redirect(url_for("admin_payment_settings"))
 
     @app.route("/admin/settings/test-email", methods=["POST"])
     @admin_required
@@ -1812,7 +2047,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                 "Test email logged offline because Resend API Key is not configured yet.",
                 "warning",
             )
-        return redirect(url_for("admin_dashboard"))
+        return redirect(url_for("admin_payment_settings"))
 
     @app.route("/admin/products/add", methods=["POST"])
     @admin_required
@@ -1832,6 +2067,8 @@ def create_app(test_config: dict | None = None) -> Flask:
         if scale == "Other" and custom_scale:
             scale = custom_scale
         model_number = request.form.get("model_number", "").strip()
+        eta = request.form.get("eta", "").strip()
+        po_deadline = request.form.get("po_deadline", "").strip()
         series = request.form.get("series", "Mainline").strip() or "Mainline"
         color = request.form.get("color", "Flame Red").strip() or "Flame Red"
         description = request.form.get("description", "").strip()
@@ -1845,25 +2082,25 @@ def create_app(test_config: dict | None = None) -> Flask:
             year = int(request.form.get("year", "2025") or 2025)
             advance_amt = round(float(request.form.get("prebook_advance_amount", "0") or 0), 2)
         except ValueError:
-            flash("Price, cost price, MRP, quantity, advance amount, and year must be valid numbers.", "danger")
-            return redirect(url_for("admin_dashboard"))
+            flash("Price, cost price, quantity, advance amount, and year must be valid numbers.", "danger")
+            return redirect(url_for("admin_add_car", mode="single"))
 
         if not car_name or not category:
             flash("Car name and category are required.", "danger")
-            return redirect(url_for("admin_dashboard"))
+            return redirect(url_for("admin_add_car", mode="single"))
         if condition not in CAR_CONDITIONS:
-            flash("Condition must be either Sealed or Open Piece.", "danger")
-            return redirect(url_for("admin_dashboard"))
+            flash("Please choose a valid car condition.", "danger")
+            return redirect(url_for("admin_add_car", mode="single"))
         if price < 0 or cost_price < 0 or mrp < 0 or quantity < 0:
             flash("Prices and quantity cannot be negative.", "danger")
-            return redirect(url_for("admin_dashboard"))
+            return redirect(url_for("admin_add_car", mode="single"))
         if is_prebook:
             if quantity <= 0:
                 flash("Pre-booking total number of cars must be greater than 0.", "danger")
-                return redirect(url_for("admin_dashboard"))
+                return redirect(url_for("admin_add_car", mode="single"))
             if advance_amt <= 0 or advance_amt >= price:
                 flash("Pre-booking advance amount must be > 0 and less than total car price.", "danger")
-                return redirect(url_for("admin_dashboard"))
+                return redirect(url_for("admin_add_car", mode="single"))
 
         image_files = request.files.getlist("product_images")
         single_img = request.files.get("product_image")
@@ -1877,10 +2114,11 @@ def create_app(test_config: dict | None = None) -> Flask:
             INSERT INTO products (
                 car_name, category, condition, packaging_format, scale,
                 model_number, mrp, cost_price, price, quantity,
+                eta, po_deadline,
                 series, year, color, image_url, description,
                 is_prebook, prebook_total_slots, prebook_advance_amount, prebook_in_stock,
                 is_active, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, 0, 1, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, 0, 1, ?, ?)
             """,
             (
                 car_name,
@@ -1893,6 +2131,8 @@ def create_app(test_config: dict | None = None) -> Flask:
                 cost_price,
                 price,
                 quantity,
+                eta,
+                po_deadline,
                 series,
                 year,
                 color,
@@ -1921,7 +2161,154 @@ def create_app(test_config: dict | None = None) -> Flask:
 
         kind_label = "Pre-Booking" if is_prebook else "Storefront"
         flash(f"Added {car_name} ({category} · {condition}) to {kind_label}.", "success")
-        return redirect(url_for("admin_dashboard"))
+        return redirect(url_for("admin_add_car", mode="single"))
+
+    @app.route("/admin/products/bulk-add", methods=["POST"])
+    @admin_required
+    def admin_bulk_add_products():
+        db = get_db()
+        names = request.form.getlist("bulk_car_name")
+        categories = request.form.getlist("bulk_category")
+        custom_categories = request.form.getlist("bulk_custom_category")
+        packagings = request.form.getlist("bulk_packaging_format")
+        scales = request.form.getlist("bulk_scale")
+        custom_scales = request.form.getlist("bulk_custom_scale")
+        conditions = request.form.getlist("bulk_condition")
+        model_numbers = request.form.getlist("bulk_model_number")
+        prices = request.form.getlist("bulk_price")
+        cost_prices = request.form.getlist("bulk_cost_price")
+        quantities = request.form.getlist("bulk_quantity")
+        etas = request.form.getlist("bulk_eta")
+        po_deadlines = request.form.getlist("bulk_po_deadline")
+        series_list = request.form.getlist("bulk_series")
+        years = request.form.getlist("bulk_year")
+        colors = request.form.getlist("bulk_color")
+        descriptions = request.form.getlist("bulk_description")
+
+        count = len(names)
+        if count == 0:
+            flash("Please add at least one car in Bulk Drop.", "warning")
+            return redirect(url_for("admin_add_car", mode="bulk"))
+
+        prepared = []
+        for idx in range(count):
+            car_name = (names[idx] if idx < len(names) else "").strip()
+            cat = (categories[idx] if idx < len(categories) else "").strip()
+            c_cat = (custom_categories[idx] if idx < len(custom_categories) else "").strip()
+            if cat == "__custom__" or not cat:
+                cat = c_cat
+            cond = (conditions[idx] if idx < len(conditions) else "New/Sealed").strip()
+            if cond not in CAR_CONDITIONS:
+                cond = "New/Sealed"
+            pkg = (packagings[idx] if idx < len(packagings) else "Standard").strip() or "Standard"
+            if pkg not in PACKAGING_FORMATS:
+                pkg = "Standard"
+            sc = (scales[idx] if idx < len(scales) else "1:64").strip() or "1:64"
+            c_sc = (custom_scales[idx] if idx < len(custom_scales) else "").strip()
+            if sc == "Other" and c_sc:
+                sc = c_sc
+            m_num = (model_numbers[idx] if idx < len(model_numbers) else "").strip()
+            eta_val = (etas[idx] if idx < len(etas) else "").strip()
+            po_val = (po_deadlines[idx] if idx < len(po_deadlines) else "").strip()
+            ser = (series_list[idx] if idx < len(series_list) else "Mainline").strip() or "Mainline"
+            col = (colors[idx] if idx < len(colors) else "Flame Red").strip() or "Flame Red"
+            desc = (descriptions[idx] if idx < len(descriptions) else "").strip()
+
+            try:
+                pr = round(float(prices[idx] if idx < len(prices) else "0"), 2)
+                cp = round(float((cost_prices[idx] if idx < len(cost_prices) else "0") or 0), 2)
+                qty = int(quantities[idx] if idx < len(quantities) else "0")
+                yr = int((years[idx] if idx < len(years) else "2025") or 2025)
+            except ValueError:
+                flash(f"Car #{idx + 1}: price, cost price, quantity, and year must be valid numbers.", "danger")
+                return redirect(url_for("admin_add_car", mode="bulk"))
+
+            if not car_name or not cat:
+                flash(f"Car #{idx + 1}: car name and category are required.", "danger")
+                return redirect(url_for("admin_add_car", mode="bulk"))
+            if pr < 0 or cp < 0 or qty < 0:
+                flash(f"Car #{idx + 1}: prices and quantity cannot be negative.", "danger")
+                return redirect(url_for("admin_add_car", mode="bulk"))
+
+            imgs = request.files.getlist(f"bulk_images_{idx}")
+            prepared.append(
+                {
+                    "car_name": car_name,
+                    "category": cat,
+                    "condition": cond,
+                    "packaging_format": pkg,
+                    "scale": sc,
+                    "model_number": m_num,
+                    "eta": eta_val,
+                    "po_deadline": po_val,
+                    "cost_price": cp,
+                    "price": pr,
+                    "quantity": qty,
+                    "series": ser,
+                    "year": yr,
+                    "color": col,
+                    "description": desc,
+                    "images": imgs,
+                }
+            )
+
+        now = utc_now_iso()
+        inserted_ids = []
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            for item in prepared:
+                cur = db.execute(
+                    """
+                    INSERT INTO products (
+                        car_name, category, condition, packaging_format, scale,
+                        model_number, mrp, cost_price, price, quantity,
+                        eta, po_deadline,
+                        series, year, color, image_url, description,
+                        is_prebook, prebook_total_slots, prebook_advance_amount, prebook_in_stock,
+                        is_active, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, 0, 0, 0, 0, 1, ?, ?)
+                    """,
+                    (
+                        item["car_name"],
+                        item["category"],
+                        item["condition"],
+                        item["packaging_format"],
+                        item["scale"],
+                        item["model_number"],
+                        item["cost_price"],
+                        item["price"],
+                        item["quantity"],
+                        item["eta"],
+                        item["po_deadline"],
+                        item["series"],
+                        item["year"],
+                        item["color"],
+                        item["description"],
+                        now,
+                        now,
+                    ),
+                )
+                inserted_ids.append((cur.lastrowid, item["images"]))
+            db.execute("COMMIT")
+        except Exception:
+            db.execute("ROLLBACK")
+            raise
+
+        for new_id, imgs in inserted_ids:
+            warnings = save_uploaded_media(db, new_id, imgs, [])
+            for w in warnings:
+                flash(w, "warning")
+            prod_row = db.execute("SELECT image_url FROM products WHERE id = ?", (new_id,)).fetchone()
+            if not prod_row["image_url"]:
+                fallback_url = url_for("car_art_svg", product_id=new_id)
+                db.execute("UPDATE products SET image_url = ? WHERE id = ?", (fallback_url, new_id))
+                db.execute(
+                    "INSERT INTO product_media (product_id, media_type, media_url, sort_order, created_at) VALUES (?, 'image', ?, 0, ?)",
+                    (new_id, fallback_url, now),
+                )
+
+        flash(f"Bulk Drop complete! Pushed {len(inserted_ids)} car(s) live to the storefront.", "success")
+        return redirect(url_for("admin_inventory"))
 
     @app.route("/admin/products/<int:product_id>/edit", methods=["GET", "POST"])
     @admin_required
@@ -1948,6 +2335,8 @@ def create_app(test_config: dict | None = None) -> Flask:
             if scale == "Other" and custom_scale:
                 scale = custom_scale
             model_number = request.form.get("model_number", "").strip()
+            eta = request.form.get("eta", "").strip()
+            po_deadline = request.form.get("po_deadline", "").strip()
             series = request.form.get("series", "Mainline").strip() or "Mainline"
             color = request.form.get("color", "Flame Red").strip() or "Flame Red"
             description = request.form.get("description", "").strip()
@@ -1970,7 +2359,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                 flash("Car name and category are required.", "danger")
                 return redirect(url_for("admin_edit_product", product_id=product_id))
             if condition not in CAR_CONDITIONS:
-                flash("Condition must be either Sealed or Open Piece.", "danger")
+                flash("Please choose a valid car condition.", "danger")
                 return redirect(url_for("admin_edit_product", product_id=product_id))
             if price < 0 or cost_price < 0 or mrp < 0 or quantity < 0:
                 flash("Prices and quantity cannot be negative.", "danger")
@@ -1986,6 +2375,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                 UPDATE products
                 SET car_name = ?, category = ?, condition = ?, packaging_format = ?, scale = ?,
                     model_number = ?, mrp = ?, cost_price = ?, price = ?, quantity = ?,
+                    eta = ?, po_deadline = ?,
                     series = ?, year = ?, color = ?, description = ?,
                     is_prebook = ?, prebook_total_slots = ?, prebook_advance_amount = ?,
                     prebook_in_stock = ?, updated_at = ?
@@ -2002,6 +2392,8 @@ def create_app(test_config: dict | None = None) -> Flask:
                     cost_price,
                     price,
                     quantity,
+                    eta,
+                    po_deadline,
                     series,
                     year,
                     color,
@@ -2078,29 +2470,49 @@ def create_app(test_config: dict | None = None) -> Flask:
     @admin_required
     def admin_update_product(product_id: int):
         db = get_db()
+        prod = db.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
+        if not prod:
+            abort(404)
+
+        next_url = request.form.get("next", "").strip()
+        redirect_target = next_url if (next_url and is_safe_next_url(next_url)) else url_for("admin_inventory")
+
         try:
             price = round(float(request.form.get("price", "0")), 2)
             quantity = int(request.form.get("quantity", "0"))
+            if "cost_price" in request.form:
+                raw_cp = request.form.get("cost_price", "").strip()
+                cost_price = round(float(raw_cp or 0), 2)
+            else:
+                cost_price = float(prod["cost_price"] or 0)
         except ValueError:
-            flash("Price and quantity must be numeric.", "danger")
-            return redirect(url_for("admin_inventory"))
-        condition = request.form.get("condition", "").strip()
-        if price < 0 or quantity < 0:
-            flash("Price and quantity cannot be negative.", "danger")
-            return redirect(url_for("admin_inventory"))
+            flash("Price, cost price, and quantity must be numeric.", "danger")
+            return redirect(redirect_target)
 
-        if condition in CAR_CONDITIONS:
-            db.execute(
-                "UPDATE products SET price = ?, quantity = ?, condition = ?, updated_at = ? WHERE id = ?",
-                (price, quantity, condition, utc_now_iso(), product_id),
-            )
-        else:
-            db.execute(
-                "UPDATE products SET price = ?, quantity = ?, updated_at = ? WHERE id = ?",
-                (price, quantity, utc_now_iso(), product_id),
-            )
-        flash("Product inventory updated.", "success")
-        return redirect(url_for("admin_inventory"))
+        eta = request.form.get("eta", "").strip() if "eta" in request.form else (prod["eta"] or "")
+        po_deadline = (
+            request.form.get("po_deadline", "").strip()
+            if "po_deadline" in request.form
+            else (prod["po_deadline"] or "")
+        )
+        condition = request.form.get("condition", "").strip()
+        new_condition = condition if condition in CAR_CONDITIONS else prod["condition"]
+
+        if price < 0 or cost_price < 0 or quantity < 0:
+            flash("Prices and quantity cannot be negative.", "danger")
+            return redirect(redirect_target)
+
+        db.execute(
+            """
+            UPDATE products
+            SET price = ?, cost_price = ?, quantity = ?, eta = ?, po_deadline = ?,
+                condition = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (price, cost_price, quantity, eta, po_deadline, new_condition, utc_now_iso(), product_id),
+        )
+        flash(f"Updated {prod['car_name']} (₹{price:.2f} · Qty {quantity}).", "success")
+        return redirect(redirect_target)
 
     @app.route("/admin/products/<int:product_id>/delete", methods=["POST"])
     @admin_required
@@ -2142,13 +2554,6 @@ def create_app(test_config: dict | None = None) -> Flask:
                 abort(404)
 
             old_status = order["status"]
-            if old_status in ("Approved", "Cancelled"):
-                db.execute("ROLLBACK")
-                flash(
-                    f"Order {order['order_code']} is locked ({old_status}) and cannot be modified.",
-                    "warning",
-                )
-                return
 
             items = [
                 dict(r)
@@ -2175,6 +2580,13 @@ def create_app(test_config: dict | None = None) -> Flask:
                         raise ValueError(
                             f"Not enough stock to move order back to {new_status} for {item['car_name']}."
                         )
+
+            # Re-consume coupon usage if restoring a Cancelled order
+            if old_status == "Cancelled" and new_status != "Cancelled" and order["coupon_code"]:
+                db.execute(
+                    "UPDATE coupons SET used_count = used_count + 1 WHERE code = ?",
+                    (order["coupon_code"],),
+                )
 
             if new_status == "Approved":
                 db.execute(
@@ -2225,6 +2637,11 @@ def create_app(test_config: dict | None = None) -> Flask:
                     "warning",
                 )
             elif new_status == "Cancelled":
+                if old_status != "Cancelled" and order["coupon_code"]:
+                    db.execute(
+                        "UPDATE coupons SET used_count = MAX(0, used_count - 1) WHERE code = ?",
+                        (order["coupon_code"],),
+                    )
                 db.execute(
                     """
                     UPDATE orders
@@ -2243,7 +2660,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                     reason=reason,
                 )
                 flash(
-                    f"Order {order['order_code']} Cancelled & locked. No further changes allowed.",
+                    f"Order {order['order_code']} marked Cancelled and buyer notified.",
                     "info",
                 )
             else:

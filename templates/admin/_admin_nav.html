@@ -8,7 +8,13 @@
 
 <nav class="admin-subnav" aria-label="Admin sections">
   <a href="{{ url_for('admin_dashboard') }}" class="subnav-link {% if request.endpoint == 'admin_dashboard' %}active{% endif %}">
-    Dashboard &amp; Add Car
+    Overview
+  </a>
+  <a href="{{ url_for('admin_add_car') }}" class="subnav-link {% if request.endpoint == 'admin_add_car' %}active{% endif %}">
+    + Add Car
+  </a>
+  <a href="{{ url_for('admin_inventory') }}" class="subnav-link {% if request.endpoint in ('admin_inventory', 'admin_edit_product') %}active{% endif %}">
+    Inventory ({{ stats.total_products }})
   </a>
   <a href="{{ url_for('admin_transactions') }}" class="subnav-link {% if request.endpoint == 'admin_transactions' %}active{% endif %}">
     Transactions
@@ -19,16 +25,19 @@
   <a href="{{ url_for('admin_prebookings') }}" class="subnav-link {% if request.endpoint == 'admin_prebookings' %}active{% endif %}">
     Pre-Booking ({{ stats.prebook_count }})
   </a>
-  <a href="{{ url_for('admin_inventory') }}" class="subnav-link {% if request.endpoint in ('admin_inventory', 'admin_edit_product') %}active{% endif %}">
-    Inventory ({{ stats.total_products }})
+  <a href="{{ url_for('admin_coupons') }}" class="subnav-link {% if request.endpoint == 'admin_coupons' %}active{% endif %}">
+    Coupons ({{ stats.active_coupons }})
+  </a>
+  <a href="{{ url_for('admin_payment_settings') }}" class="subnav-link {% if request.endpoint == 'admin_payment_settings' %}active{% endif %}">
+    Payment Setup
   </a>
   <a href="{{ url_for('admin_revenue') }}" class="subnav-link {% if request.endpoint == 'admin_revenue' %}active{% endif %}">
     Revenue
   </a>
   <a href="{{ url_for('admin_users') }}" class="subnav-link {% if request.endpoint == 'admin_users' %}active{% endif %}">
-    Registered Users ({{ stats.total_users }})
+    Users ({{ stats.total_users }})
   </a>
   <a href="{{ url_for('admin_logs') }}" class="subnav-link {% if request.endpoint == 'admin_logs' %}active{% endif %}">
-    Email Logs
+    Logs
   </a>
 </nav>
