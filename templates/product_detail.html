@@ -1,72 +1,83 @@
 {% extends "base.html" %}
-{% block title %}{{ product.car_name }} — HotWheels Vault{% endblock %}
+{% block title %}{{ product.car_name }} — Mini Motors Market{% endblock %}
 
 {% block content %}
 <div class="breadcrumb">
-  <a href="{{ url_for('index') }}">Browse Cars</a>
+  <a href="{{ url_for('index') }}">MINI MOTORS MARKET</a>
   <span>/</span>
-  <a href="{{ url_for('index', category=product.category) }}">{{ product.category }}</a>
+  <a href="{{ url_for('index', category=product.category) }}" class="breadcrumb-accent">{{ product.category|upper }}</a>
   <span>/</span>
   <span>{{ product.car_name }}</span>
 </div>
 
 <div class="pdp-layout">
-  <!-- Left: Amazon/Flipkart style Media Gallery -->
-  <section class="card pdp-gallery">
-    <div class="pdp-stage" id="pdp-stage">
-      {% set first_img = images[0] %}
-      <img src="{{ first_img.media_url }}" alt="{{ product.car_name }}" id="pdp-main-img">
-      <video id="pdp-main-video" class="hidden" controls playsinline preload="metadata"></video>
-      {% if product.is_prebook %}
-        <span class="prebook-tag">PRE-BOOKING</span>
-      {% endif %}
-    </div>
+  <!-- Left: Sticky Gallery Stage -->
+  <section class="pdp-gallery-col">
+    <div class="card pdp-gallery">
+      <div class="pdp-stage" id="pdp-stage">
+        <div class="pdp-stage-glow" aria-hidden="true"></div>
+        <span class="pdp-scale-pill">{{ product.scale or '1:64' }}</span>
+        <button type="button" class="pdp-zoom-btn" id="pdp-zoom-btn" title="Toggle HD Zoom" aria-label="Toggle Zoom">&#128269;</button>
+        {% set first_img = images[0] %}
+        <img src="{{ first_img.media_url }}" alt="{{ product.car_name }}" id="pdp-main-img">
+        <video id="pdp-main-video" class="hidden" controls playsinline preload="metadata"></video>
+        {% if product.is_prebook %}
+          <span class="prebook-tag">PRE-BOOKING</span>
+        {% endif %}
+      </div>
 
-    <div class="pdp-thumbs" id="pdp-thumbs">
-      {% for img in images %}
-        <button
-          type="button"
-          class="thumb-btn {% if loop.first %}active{% endif %}"
-          data-media-type="image"
-          data-media-src="{{ img.media_url }}"
-          aria-label="View photo {{ loop.index }}"
-        >
-          <img src="{{ img.media_url }}" alt="{{ product.car_name }} photo {{ loop.index }}">
-        </button>
-      {% endfor %}
+      <div class="pdp-counter-row">
+        <span class="pdp-mono-counter" id="pdp-counter-label">View 1 of {{ (images|length) + (videos|length) }}</span>
+      </div>
 
-      {% for vid in videos %}
-        <button
-          type="button"
-          class="thumb-btn thumb-video"
-          data-media-type="video"
-          data-media-src="{{ vid.media_url }}"
-          aria-label="Play video {{ loop.index }}"
-        >
-          <span class="video-pill">VIDEO {{ loop.index }}</span>
-        </button>
-      {% endfor %}
+      <div class="pdp-thumbs" id="pdp-thumbs">
+        {% for img in images %}
+          <button
+            type="button"
+            class="thumb-btn {% if loop.first %}active{% endif %}"
+            data-media-type="image"
+            data-media-src="{{ img.media_url }}"
+            data-media-idx="{{ loop.index }}"
+            aria-label="View photo {{ loop.index }}"
+          >
+            <img src="{{ img.media_url }}" alt="{{ product.car_name }} photo {{ loop.index }}">
+          </button>
+        {% endfor %}
+
+        {% for vid in videos %}
+          <button
+            type="button"
+            class="thumb-btn thumb-video"
+            data-media-type="video"
+            data-media-src="{{ vid.media_url }}"
+            data-media-idx="{{ (images|length) + loop.index }}"
+            aria-label="Play video {{ loop.index }}"
+          >
+            <span class="video-pill">VIDEO {{ loop.index }}</span>
+          </button>
+        {% endfor %}
+      </div>
+      <p class="muted small mt-8 text-center">
+        {{ images|length }} photo{{ '' if images|length == 1 else 's' }} &middot; {{ videos|length }} video{{ '' if videos|length == 1 else 's' }}
+      </p>
     </div>
-    <p class="muted small mt-8">
-      {{ images|length }} photo{{ '' if images|length == 1 else 's' }} &middot; {{ videos|length }} video{{ '' if videos|length == 1 else 's' }}
-    </p>
   </section>
 
   <!-- Right: Full Product Description, Specs, Pricing & Action -->
   <section class="card pdp-info">
-    <div class="car-meta-row">
-      <span class="cat-label">{{ product.category }} &middot; {{ product.series }}</span>
-      <span class="avail-badge avail-{{ product.availability.tier }}">
-        {{ product.availability.label }}{% if product.quantity > 0 %} &middot; {{ product.quantity }} {{ 'slots' if product.is_prebook else 'left' }}{% endif %}
-      </span>
+    <div class="pdp-eyebrow-row">
+      <span class="pdp-brand-eyebrow">{{ product.category|upper }} &middot; {{ product.series|upper }}</span>
+      <button type="button" class="btn-share-pill" id="pdp-share-btn">SHARE &#8599;</button>
     </div>
 
     <h1 class="pdp-title">{{ product.car_name }}</h1>
 
     <div class="car-badges-row mb-12">
-      <span class="cond-pill {% if product.condition == 'Sealed' %}cond-pill-sealed{% else %}cond-pill-open{% endif %}">{{ product.condition }}</span>
-      <span class="spec-chip">Scale {{ product.scale or '1:64' }}</span>
-      <span class="spec-chip">{{ product.packaging_format or 'Standard' }}</span>
+      {% if product.is_vip %}
+        <span class="vip-badge">&#11088; VIP ONLY</span>
+      {% endif %}
+      <span class="pdp-pkg-pill">PACKAGING: {{ (product.packaging_format or 'Standard')|upper }}</span>
+      <span class="cond-pill {% if product.condition in ('Sealed', 'New/Sealed') %}cond-pill-sealed{% else %}cond-pill-open{% endif %}">{{ product.condition }}</span>
       {% if product.model_number %}
         <span class="spec-chip">#{{ product.model_number }}</span>
       {% endif %}
@@ -82,7 +93,7 @@
           </div>
           <div>
             <span class="muted small">Advance To Pay Now</span>
-            <strong class="price-tag">&#8377;{{ "%.2f"|format(product.pricing.payable_unit_price) }}</strong>
+            <strong class="price-tag"><span class="rupee-accent">&#8377;</span>{{ "%.2f"|format(product.pricing.payable_unit_price) }}</strong>
           </div>
           <div>
             <span class="muted small">Balance on Arrival</span>
@@ -95,9 +106,26 @@
       </div>
     {% else %}
       <div class="pdp-price-row mb-12">
-        <div class="pdp-price">&#8377;{{ "%.2f"|format(product.price) }}</div>
+        <div class="pdp-price"><span class="rupee-accent">&#8377;</span>{{ "%.2f"|format(product.price) }}</div>
       </div>
     {% endif %}
+
+    <!-- MinimotorsMarket 2-Column Highlight Spec Pill -->
+    <div class="pdp-highlight-box mb-12">
+      <div class="pdp-hl-cell">
+        <span class="field-cap">CONDITION</span>
+        <strong>{{ product.condition }}</strong>
+      </div>
+      <div class="pdp-hl-cell">
+        <span class="field-cap">AVAILABILITY</span>
+        <strong class="avail-hl-{{ product.availability.tier }}">
+          {% if product.availability.in_stock %}
+            <span class="pulse-dot" aria-hidden="true"></span>
+          {% endif %}
+          {{ product.availability.label }} ({{ product.quantity }} {{ 'slots' if product.is_prebook else 'left' }})
+        </strong>
+      </div>
+    </div>
 
     <div class="pdp-desc-box">
       <h3>Product Description</h3>
@@ -135,27 +163,45 @@
         <form method="post" action="{{ url_for('cart_add') }}" class="pdp-add-form">
           <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
           <input type="hidden" name="product_id" value="{{ product.id }}">
-          <label for="pdp-qty" class="muted small">Qty:</label>
-          <input
-            id="pdp-qty"
-            type="number"
-            name="quantity"
-            min="1"
-            max="{{ product.quantity }}"
-            value="1"
-            class="input qty-input"
-          >
-          <button type="submit" class="btn btn-primary">
+          <div class="qty-stepper" aria-label="Quantity selector">
+            <button type="button" class="stepper-btn" data-step="-1" aria-label="Decrease quantity">&minus;</button>
+            <input
+              id="pdp-qty"
+              type="number"
+              name="quantity"
+              min="1"
+              max="{{ product.quantity }}"
+              value="1"
+              class="input stepper-input"
+              aria-label="Quantity"
+            >
+            <button type="button" class="stepper-btn" data-step="1" aria-label="Increase quantity">+</button>
+          </div>
+          <button type="submit" class="btn btn-primary btn-cta-pill pdp-submit-btn">
             {% if product.is_prebook %}
               Pre-Book Now (Pay &#8377;{{ "%.2f"|format(product.pricing.payable_unit_price) }})
             {% else %}
-              Add to Cart
+              + Add to Garage
             {% endif %}
           </button>
-          <a href="{{ url_for('cart_view') }}" class="btn btn-outline">Go to Cart</a>
+          <a href="{{ url_for('cart_view') }}" class="btn btn-outline btn-cta-outline">Go to Garage</a>
         </form>
       {% else %}
-        <button type="button" class="btn btn-disabled" disabled>Currently Sold Out</button>
+        <button type="button" class="btn btn-disabled btn-cta-pill" disabled>Sold Out</button>
+      {% endif %}
+      {% if whatsapp_href or instagram_url %}
+        <div class="connect-links-row mt-12">
+          {% if whatsapp_href %}
+            <a href="{{ whatsapp_href }}" target="_blank" rel="noopener" class="connect-pill connect-wa">
+              &#128172; WhatsApp
+            </a>
+          {% endif %}
+          {% if instagram_url %}
+            <a href="{{ instagram_url }}" target="_blank" rel="noopener" class="connect-pill connect-ig">
+              &#128247; Instagram
+            </a>
+          {% endif %}
+        </div>
       {% endif %}
     </div>
   </section>
@@ -167,14 +213,14 @@
     <div class="product-grid mt-12">
       {% for car in related %}
         <article class="car-card">
-          <a href="{{ url_for('product_detail', product_id=car.id) }}" target="_blank" rel="noopener" class="car-thumb-link">
+          <a href="{{ url_for('product_detail', product_id=car.id) }}" class="car-thumb-link">
             <div class="car-thumb">
               <img src="{{ car.image_url or url_for('car_art_svg', product_id=car.id) }}" alt="{{ car.car_name }}" loading="lazy">
             </div>
           </a>
           <div class="car-body">
             <h3 class="car-title">
-              <a href="{{ url_for('product_detail', product_id=car.id) }}" target="_blank" rel="noopener">{{ car.car_name }}</a>
+              <a href="{{ url_for('product_detail', product_id=car.id) }}">{{ car.car_name }}</a>
             </h3>
             <div class="car-badges-row">
               <span class="cond-pill">{{ car.condition }}</span>
@@ -182,7 +228,7 @@
             </div>
             <div class="car-footer">
               <div class="price-tag">&#8377;{{ "%.2f"|format(car.pricing.payable_unit_price) }}</div>
-              <a href="{{ url_for('product_detail', product_id=car.id) }}" target="_blank" rel="noopener" class="btn btn-outline btn-sm">View &#8599;</a>
+              <a href="{{ url_for('product_detail', product_id=car.id) }}" class="btn btn-outline btn-sm">View</a>
             </div>
           </div>
         </article>

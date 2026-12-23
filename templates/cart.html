@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Your Cart — HotWheels Vault{% endblock %}
+{% block title %}Your Garage — Mini Motors Market{% endblock %}
 
 {% block content %}
 <div class="page-head">
@@ -17,12 +17,12 @@
         {% set car = entry.product %}
         <article class="card cart-item-card">
           <div class="cart-item-top">
-            <a href="{{ url_for('product_detail', product_id=car.id) }}" target="_blank" rel="noopener" class="cart-thumb-wrap">
+            <a href="{{ url_for('product_detail', product_id=car.id) }}" class="cart-thumb-wrap">
               <img src="{{ car.image_url or url_for('car_art_svg', product_id=car.id) }}" alt="{{ car.car_name }}" class="cart-thumb-img">
             </a>
             <div class="cart-item-details">
               <div class="cart-item-title-row">
-                <a href="{{ url_for('product_detail', product_id=car.id) }}" target="_blank" rel="noopener" class="cart-car-title">
+                <a href="{{ url_for('product_detail', product_id=car.id) }}" class="cart-car-title">
                   {{ car.car_name }}
                 </a>
                 <strong class="price-tag">&#8377;{{ "%.2f"|format(entry.line_total) }}</strong>

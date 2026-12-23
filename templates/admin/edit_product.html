@@ -24,8 +24,19 @@
     >
       Quick Edit
     </button>
-    <a href="{{ url_for('product_detail', product_id=product.id) }}" target="_blank" rel="noopener" class="btn btn-outline btn-sm">View Product Page &#8599;</a>
+    <a href="{{ url_for('product_detail', product_id=product.id) }}" class="btn btn-outline btn-sm">View Product Page</a>
     <a href="{{ url_for('admin_inventory') }}" class="btn btn-ghost btn-sm">Back to Inventory</a>
+    <form method="post" action="{{ url_for('admin_delist_product', product_id=product.id) }}" class="inline-form">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="next" value="{{ url_for('admin_edit_product', product_id=product.id) }}">
+      <button type="submit" class="btn btn-outline btn-sm" {% if product.quantity == 0 %}disabled{% endif %}>
+        {{ 'Delisted (Sold Out)' if product.quantity == 0 else 'Delist (Sold Out)' }}
+      </button>
+    </form>
+    <form method="post" action="{{ url_for('admin_delete_product', product_id=product.id) }}" class="inline-form">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-danger-ghost btn-sm">Delete Product</button>
+    </form>
   </div>
 </div>
 
@@ -181,6 +192,13 @@
             <span>Shipment Arrived / In Stock</span>
           </label>
         {% endif %}
+      </div>
+
+      <div class="prebook-admin-toggle mt-8">
+        <label class="checkbox-label">
+          <input type="checkbox" name="is_vip" value="1" {% if product.is_vip %}checked{% endif %}>
+          <span>&#11088; VIP Only Drop (Visible only to VIP members)</span>
+        </label>
       </div>
 
       <div class="form-grid-3 mt-12">

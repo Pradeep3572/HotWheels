@@ -3,41 +3,83 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <title>{% block title %}HotWheels Vault — Collector Diecast Store{% endblock %}</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <title>{% block title %}Mini Motors Market — Collector Diecast Store{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v={{ asset_v }}">
 </head>
 <body>
+  <div class="ambient-spotlight" aria-hidden="true"></div>
+
+  <!-- Top Announcement Marquee Bar (Set by Admin) -->
+  <div class="marquee-bar" aria-label="Store announcements">
+    <div class="marquee-track">
+      <div class="marquee-group">
+        {% for item in marquee_items %}
+          <span>{{ item }}</span>
+          <span class="marquee-dot" aria-hidden="true"></span>
+        {% endfor %}
+      </div>
+      <div class="marquee-group" aria-hidden="true">
+        {% for item in marquee_items %}
+          <span>{{ item }}</span>
+          <span class="marquee-dot"></span>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
   <header class="site-header">
     <div class="container nav-wrap">
       <a class="brand" href="{{ url_for('index') }}">
-        <span class="brand-flame">HW</span>
+        <span class="brand-flame">
+          <img src="{{ url_for('static', filename='images/mini_motors_dp.png') }}?v={{ asset_v }}" alt="Mini Motors Market" class="brand-dp-img">
+        </span>
         <span class="brand-text">
-          <strong>HOTWHEELS VAULT</strong>
+          <strong>Mini Motors Market</strong>
           <small>1:64 Collector Garage</small>
         </span>
       </a>
 
       <nav class="nav-links">
+        <form method="get" action="{{ url_for('index') }}" class="nav-search-form desktop-only" role="search">
+          <span class="nav-search-icon" aria-hidden="true">&#128269;</span>
+          <input
+            type="search"
+            name="q"
+            value="{{ request.args.get('q', '') }}"
+            placeholder="Search car / model name..."
+            class="nav-search-input"
+            aria-label="Search by car or model name"
+          >
+        </form>
+
         <a href="{{ url_for('index') }}" class="nav-link desktop-only {% if request.endpoint == 'index' %}active{% endif %}">Browse Cars</a>
         <a href="{{ url_for('cart_view') }}" class="nav-link cart-pill {% if request.endpoint == 'cart_view' %}active{% endif %}">
-          Cart <span class="badge-count" id="nav-cart-count">{{ cart_count }}</span>
+          <span class="cart-bag-ico" aria-hidden="true">&#128717;</span>
+          <span class="desktop-only">Garage</span>
+          <span class="badge-count" id="nav-cart-count">{{ cart_count }}</span>
         </a>
 
         {% if current_role == 'buyer' %}
-          <a href="{{ url_for('buyer_orders') }}" class="nav-link desktop-only {% if request.endpoint == 'buyer_orders' %}active{% endif %}">My Orders</a>
-          <span class="user-chip desktop-only" title="{{ current_user_email }}">{{ current_user_email }}</span>
+          <a href="{{ url_for('buyer_orders') }}" class="nav-link desktop-only {% if request.endpoint in ('buyer_orders', 'buyer_order_detail') %}active{% endif %}">My Orders</a>
+          <span class="user-chip desktop-only" title="{{ current_user_email }}">
+            {{ current_user_name or current_user_email }}
+            {% if current_user_is_vip %}<span class="vip-badge ml-4">VIP</span>{% endif %}
+          </span>
           <form method="post" action="{{ url_for('logout') }}" class="inline-form">
             <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-            <button type="submit" class="btn btn-ghost btn-sm">Logout</button>
+            <button type="submit" class="btn btn-logout-red btn-sm">Logout</button>
           </form>
         {% elif current_role == 'admin' %}
           <a href="{{ url_for('admin_dashboard') }}" class="nav-link admin-pill {% if request.endpoint and request.endpoint.startswith('admin_') %}active{% endif %}">Admin Panel</a>
           <form method="post" action="{{ url_for('logout') }}" class="inline-form">
             <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-            <button type="submit" class="btn btn-ghost btn-sm">Logout</button>
+            <button type="submit" class="btn btn-logout-red btn-sm">Logout</button>
           </form>
         {% else %}
-          <a href="{{ url_for('login') }}" class="btn btn-outline btn-sm">Sign In</a>
+          <a href="{{ url_for('login') }}" class="btn btn-outline btn-sm nav-signin-btn {% if request.endpoint == 'login' %}active{% endif %}">Sign In</a>
         {% endif %}
       </nav>
     </div>
@@ -59,11 +101,24 @@
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <div>
-        <strong>HotWheels Vault</strong> &middot; Sealed &amp; Open Piece Diecast Collectibles
+      <div class="footer-brand-col">
+        <strong>Mini Motors Market</strong> &middot; Sealed &amp; Open Piece Diecast Collectibles
+        <div class="muted small mt-4">Free browsing &amp; cart &middot; Gmail sign-in at checkout &middot; Direct UPI</div>
       </div>
-      <div class="footer-meta">
-        <span>Free browsing &amp; cart &middot; Gmail sign-in at checkout &middot; Direct UPI</span>
+      <div class="footer-connect-col">
+        <span class="footer-heading">CONNECT</span>
+        <div class="connect-links-row">
+          {% if whatsapp_href %}
+            <a href="{{ whatsapp_href }}" target="_blank" rel="noopener" class="connect-pill connect-wa" aria-label="Chat on WhatsApp">
+              <span>&#128172; WhatsApp</span>
+            </a>
+          {% endif %}
+          {% if instagram_url %}
+            <a href="{{ instagram_url }}" target="_blank" rel="noopener" class="connect-pill connect-ig" aria-label="Follow on Instagram">
+              <span>&#128247; Instagram</span>
+            </a>
+          {% endif %}
+        </div>
       </div>
     </div>
   </footer>
@@ -122,7 +177,7 @@
     {% endif %}
   </nav>
 
-  <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/main.js') }}?v={{ asset_v }}"></script>
   {% block scripts %}{% endblock %}
 </body>
 </html>

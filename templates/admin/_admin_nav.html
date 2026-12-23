@@ -1,9 +1,9 @@
 <div class="page-head">
   <div>
     <span class="eyebrow">SELLER CONTROL CENTER</span>
-    <h1>HotWheels Admin Panel</h1>
+    <h1>Mini Motors Market Admin</h1>
   </div>
-  <a href="{{ url_for('index') }}" target="_blank" rel="noopener" class="btn btn-outline">Preview Storefront &#8599;</a>
+  <a href="{{ url_for('index') }}" class="btn btn-outline">Preview Storefront</a>
 </div>
 
 <nav class="admin-subnav" aria-label="Admin sections">
@@ -29,7 +29,7 @@
     Coupons ({{ stats.active_coupons }})
   </a>
   <a href="{{ url_for('admin_payment_settings') }}" class="subnav-link {% if request.endpoint == 'admin_payment_settings' %}active{% endif %}">
-    Payment Setup
+    Store &amp; Payment
   </a>
   <a href="{{ url_for('admin_revenue') }}" class="subnav-link {% if request.endpoint == 'admin_revenue' %}active{% endif %}">
     Revenue

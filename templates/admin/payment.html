@@ -31,6 +31,21 @@
         <label for="store_note">Checkout Payment Note</label>
         <input id="store_note" type="text" name="store_note" value="{{ settings.get('store_note', '') }}" class="input">
       </div>
+      <div class="form-grid">
+        <div class="field">
+          <label for="whatsapp_number">WhatsApp Contact Number</label>
+          <input id="whatsapp_number" type="text" name="whatsapp_number" value="{{ settings.get('whatsapp_number', '+91 81973 70851') }}" placeholder="+91 81973 70851" class="input">
+        </div>
+        <div class="field">
+          <label for="instagram_url">Instagram Profile URL</label>
+          <input id="instagram_url" type="url" name="instagram_url" value="{{ settings.get('instagram_url', 'https://www.instagram.com/mini_motors_market.42/') }}" placeholder="https://www.instagram.com/mini_motors_market.42/" class="input">
+        </div>
+      </div>
+      <div class="field">
+        <label for="marquee_text">Top Announcement Marquee Text</label>
+        <input id="marquee_text" type="text" name="marquee_text" value="{{ settings.get('marquee_text', 'WELCOME TO MINI MOTORS MARKET • SEALED, OPEN PIECE & PRE-BOOK DROPS • DELHIVERY TRACKED DISPATCH • DIRECT UPI CHECKOUT') }}" placeholder="Text 1 • Text 2 • Text 3" class="input">
+        <small class="hint">Separate multiple scrolling items with <code>&bull;</code></small>
+      </div>
       <hr class="divider">
       <div class="field">
         <label for="admin_notify_email">Admin Alert &amp; Reply-To Gmail</label>

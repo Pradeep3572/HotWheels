@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Registered Users — HotWheels Admin{% endblock %}
+{% block title %}Registered Users &amp; VIP — Mini Motors Market Admin{% endblock %}
 
 {% block content %}
 {% include "admin/_admin_nav.html" %}
@@ -7,19 +7,21 @@
 <section class="card">
   <div class="section-head">
     <h2>Registered Users ({{ users|length }})</h2>
-    <p class="muted small">All non-temporary Gmail buyers registered in the store.</p>
+    <p class="muted small">Grant or revoke <strong>VIP Member</strong> access so selected buyers can unlock VIP-only drops.</p>
   </div>
   {% if users %}
-    <div class="table-wrap mt-12">
+    <div class="table-wrap mt-12 inv-desktop-table">
       <table class="data-table">
         <thead>
           <tr>
             <th>ID</th>
             <th>Name</th>
             <th>Gmail Address</th>
+            <th>Tier</th>
             <th>Orders</th>
             <th>Total Spent</th>
             <th>Registered At</th>
+            <th>VIP Access</th>
           </tr>
         </thead>
         <tbody>
@@ -28,13 +30,55 @@
               <td>#{{ u.id }}</td>
               <td><strong>{{ u.name }}</strong></td>
               <td><code>{{ u.email }}</code></td>
+              <td>
+                {% if u.is_vip %}
+                  <span class="vip-badge">VIP MEMBER</span>
+                {% else %}
+                  <span class="muted small">Standard</span>
+                {% endif %}
+              </td>
               <td>{{ u.order_count }}</td>
               <td><strong>&#8377;{{ "%.2f"|format(u.total_spent) }}</strong></td>
               <td class="muted small">{{ u.created_at }}</td>
+              <td>
+                <form method="post" action="{{ url_for('admin_toggle_user_vip', user_id=u.id) }}">
+                  <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                  <button type="submit" class="btn {% if u.is_vip %}btn-danger-ghost{% else %}btn-primary{% endif %} btn-xs">
+                    {{ 'Remove VIP' if u.is_vip else 'Make VIP' }}
+                  </button>
+                </form>
+              </td>
             </tr>
           {% endfor %}
         </tbody>
       </table>
+    </div>
+
+    <div class="inv-mobile-cards mt-12">
+      {% for u in users %}
+        <article class="inv-card">
+          <div class="inv-card-meta" style="border-top:none; padding-top:0;">
+            <div>
+              <strong>{{ u.name }}</strong>
+              <div class="muted small">{{ u.email }}</div>
+            </div>
+            {% if u.is_vip %}
+              <span class="vip-badge">VIP MEMBER</span>
+            {% else %}
+              <span class="spec-chip">Standard</span>
+            {% endif %}
+          </div>
+          <div class="inv-card-meta">
+            <span class="muted small">Orders: {{ u.order_count }} &middot; Spent: &#8377;{{ "%.2f"|format(u.total_spent) }}</span>
+            <form method="post" action="{{ url_for('admin_toggle_user_vip', user_id=u.id) }}">
+              <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="btn {% if u.is_vip %}btn-danger-ghost{% else %}btn-primary{% endif %} btn-xs">
+                {{ 'Remove VIP' if u.is_vip else 'Make VIP' }}
+              </button>
+            </form>
+          </div>
+        </article>
+      {% endfor %}
     </div>
   {% else %}
     <div class="empty-state mt-12">

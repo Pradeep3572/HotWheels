@@ -1,4 +1,5 @@
 import os
+import re
 import secrets
 import sqlite3
 import string
@@ -30,6 +31,7 @@ from db import (
     CAR_SCALES,
     DEFAULT_CATEGORIES,
     DEFAULT_DB_PATH,
+    FEATURED_BRANDS,
     MAX_PRODUCT_IMAGES,
     MAX_PRODUCT_VIDEOS,
     ORDER_STATUSES,
@@ -88,10 +90,19 @@ def create_app(test_config: dict | None = None) -> Flask:
         RECEIPT_UPLOAD_DIR=default_receipt_dir,
         PRODUCT_UPLOAD_DIR=default_product_dir,
         MAX_CONTENT_LENGTH=64 * 1024 * 1024,
+        SEND_FILE_MAX_AGE_DEFAULT=86400,
         CSRF_ENABLED=True,
     )
     if test_config:
         app.config.update(test_config)
+
+    @app.after_request
+    def _apply_cache_headers(response):
+        if request.path.startswith("/static/") or request.path.startswith("/car-art/"):
+            response.headers["Cache-Control"] = "public, max-age=86400"
+        elif response.content_type and "text/html" in response.content_type:
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
     os.makedirs(app.config["RECEIPT_UPLOAD_DIR"], exist_ok=True)
     os.makedirs(app.config["PRODUCT_UPLOAD_DIR"], exist_ok=True)
@@ -158,17 +169,31 @@ def create_app(test_config: dict | None = None) -> Flask:
             "balance_unit": balance_unit,
         }
 
+    def is_current_vip(db: sqlite3.Connection) -> bool:
+        role = session.get("role")
+        if role == "admin":
+            return True
+        if role == "buyer" and session.get("user_id"):
+            row = db.execute(
+                "SELECT is_vip FROM users WHERE id = ?", (session["user_id"],)
+            ).fetchone()
+            return bool(row and row["is_vip"])
+        return False
+
     def build_cart_details(db: sqlite3.Connection) -> tuple[list[dict], float, bool]:
         cart = get_cart_dict()
         if not cart:
             return [], 0.0, False
+        vip_ok = is_current_vip(db)
         ids = [int(pid) for pid in cart.keys()]
         placeholders = ",".join("?" for _ in ids)
         rows = db.execute(
             f"SELECT * FROM products WHERE id IN ({placeholders}) AND is_active = 1",
             ids,
         ).fetchall()
-        products_by_id = {row["id"]: row for row in rows}
+        products_by_id = {
+            row["id"]: row for row in rows if not row["is_vip"] or vip_ok
+        }
         items = []
         total = 0.0
         has_stock_issue = False
@@ -322,14 +347,46 @@ def create_app(test_config: dict | None = None) -> Flask:
         cart = get_cart_dict()
         db = get_db()
         settings = get_settings(db)
+        raw_wa = (settings.get("whatsapp_number") or "+91 81973 70851").strip()
+        wa_digits = re.sub(r"\D", "", raw_wa)
+        if len(wa_digits) == 10:
+            wa_digits = "91" + wa_digits
+        wa_text = quote(
+            "Hey Minimotors, I was looking through your website. I have some queries regarding that."
+        )
+        whatsapp_href = f"https://wa.me/{wa_digits}?text={wa_text}" if wa_digits else ""
+        instagram_url = (
+            settings.get("instagram_url") or "https://www.instagram.com/mini_motors_market.42/"
+        ).strip()
+        marquee_raw = (
+            settings.get("marquee_text")
+            or "WELCOME TO MINI MOTORS MARKET • SEALED, OPEN PIECE & PRE-BOOK DROPS • DELHIVERY TRACKED DISPATCH • DIRECT UPI CHECKOUT"
+        ).strip()
+        marquee_items = [part.strip() for part in marquee_raw.split("•") if part.strip()] or [marquee_raw]
+        css_path = os.path.join(BASE_DIR, "static", "css", "style.css")
+        js_path = os.path.join(BASE_DIR, "static", "js", "main.js")
+        asset_v = str(
+            int(
+                max(
+                    os.path.getmtime(css_path) if os.path.exists(css_path) else 0,
+                    os.path.getmtime(js_path) if os.path.exists(js_path) else 0,
+                )
+            )
+        )
         return {
             "csrf_token": get_csrf_token,
+            "asset_v": asset_v,
             "cart_count": sum(cart.values()),
             "current_role": session.get("role"),
             "current_user_name": session.get("user_name"),
             "current_user_email": session.get("user_email"),
             "current_admin_name": session.get("admin_name"),
             "store_settings": settings,
+            "whatsapp_display": raw_wa,
+            "whatsapp_href": whatsapp_href,
+            "instagram_url": instagram_url,
+            "marquee_items": marquee_items,
+            "current_user_is_vip": is_current_vip(db),
             "get_availability": get_availability,
         }
 
@@ -339,20 +396,41 @@ def create_app(test_config: dict | None = None) -> Flask:
     @app.route("/")
     def index():
         db = get_db()
+        vip_access = is_current_vip(db)
         q = request.args.get("q", "").strip()
         category = request.args.get("category", "All").strip()
         condition = request.args.get("condition", "All").strip()
         availability_filter = request.args.get("availability", "all").strip().lower()
         listing_type = request.args.get("type", "all").strip().lower()
         sort = request.args.get("sort", "newest").strip()
+        view_mode = request.args.get("view", "").strip().lower()
+
+        is_filtered = bool(
+            q
+            or (category and category != "All")
+            or condition in CAR_CONDITIONS
+            or listing_type != "all"
+            or availability_filter != "all"
+            or view_mode == "all"
+            or sort != "newest"
+        )
 
         query = "SELECT * FROM products WHERE is_active = 1"
+        if not vip_access:
+            query += " AND is_vip = 0"
         params: list = []
 
         if q:
-            like_q = f"%{q}%"
-            query += " AND (car_name LIKE ? OR category LIKE ? OR series LIKE ? OR description LIKE ? OR color LIKE ?)"
-            params.extend([like_q, like_q, like_q, like_q, like_q])
+            tokens = [tok.strip().lower() for tok in q.split() if tok.strip()]
+            for tok in tokens:
+                like_tok = f"%{tok}%"
+                clean_tok = f"%{re.sub(r'[-\s()]+', '', tok)}%"
+                query += (
+                    " AND (LOWER(car_name) LIKE ?"
+                    " OR LOWER(model_number) LIKE ?"
+                    " OR REPLACE(REPLACE(REPLACE(REPLACE(LOWER(car_name), '-', ''), ' ', ''), '(', ''), ')', '') LIKE ?)"
+                )
+                params.extend([like_tok, like_tok, clean_tok])
 
         if category and category != "All":
             query += " AND category = ?"
@@ -382,43 +460,87 @@ def create_app(test_config: dict | None = None) -> Flask:
             query += " AND quantity > 0"
 
         order_map = {
-            "newest": "id DESC",
+            "newest": "CASE WHEN quantity > 0 THEN 0 ELSE 1 END, id DESC",
             "price_asc": "price ASC, id DESC",
             "price_desc": "price DESC, id DESC",
             "qty_desc": "quantity DESC, id DESC",
         }
-        query += f" ORDER BY {order_map.get(sort, 'id DESC')}"
+        query += f" ORDER BY {order_map.get(sort, order_map['newest'])}"
 
         rows = db.execute(query, params).fetchall()
+        media_counts_rows = db.execute(
+            """
+            SELECT product_id,
+                   SUM(CASE WHEN media_type='image' THEN 1 ELSE 0 END) AS img_cnt,
+                   SUM(CASE WHEN media_type='video' THEN 1 ELSE 0 END) AS vid_cnt
+            FROM product_media
+            GROUP BY product_id
+            """
+        ).fetchall()
+        media_map = {
+            r["product_id"]: (int(r["img_cnt"] or 0), int(r["vid_cnt"] or 0))
+            for r in media_counts_rows
+        }
         products = []
         for row in rows:
             item = dict(row)
             item["availability"] = get_availability(row["quantity"])
             item["pricing"] = compute_product_pricing(row)
-            media_counts = db.execute(
-                """
-                SELECT
-                    SUM(CASE WHEN media_type='image' THEN 1 ELSE 0 END) AS img_cnt,
-                    SUM(CASE WHEN media_type='video' THEN 1 ELSE 0 END) AS vid_cnt
-                FROM product_media WHERE product_id = ?
-                """,
-                (row["id"],),
-            ).fetchone()
-            item["photo_count"] = int(media_counts["img_cnt"] or 0)
-            item["video_count"] = int(media_counts["vid_cnt"] or 0)
+            img_cnt, vid_cnt = media_map.get(row["id"], (0, 0))
+            item["photo_count"] = img_cnt
+            item["video_count"] = vid_cnt
             products.append(item)
 
-        db_cats = [
-            r["category"]
-            for r in db.execute(
-                "SELECT DISTINCT category FROM products WHERE is_active = 1 ORDER BY category"
-            ).fetchall()
-        ]
-        categories = list(dict.fromkeys(DEFAULT_CATEGORIES + db_cats))
+        categories = list(FEATURED_BRANDS)
+
+        inhand_preview = []
+        inhand_remaining = 0
+        brand_sections = []
+        if not is_filtered:
+            inhand_preview = products[:10]
+            inhand_remaining = max(0, len(products) - len(inhand_preview))
+            by_cat: dict[str, list[dict]] = {}
+            for p in products:
+                if p["category"] in FEATURED_BRANDS:
+                    by_cat.setdefault(p["category"], []).append(p)
+            for brand_name in FEATURED_BRANDS:
+                items_for_brand = by_cat.get(brand_name, [])
+                brand_sections.append(
+                    {
+                        "name": brand_name,
+                        "items": items_for_brand[:10],
+                        "total": len(items_for_brand),
+                    }
+                )
+
+        hero_slides = []
+        seen_urls = set()
+        for p in products:
+            url = (p.get("image_url") or "").strip()
+            if p.get("quantity", 0) > 0 and url and not url.endswith(".svg") and url not in seen_urls:
+                seen_urls.add(url)
+                hero_slides.append({"url": url, "alt": p["car_name"]})
+        for idx_h, alt_h in (
+            (1, "Mini Motors Market Garage"),
+            (2, "Skyline Turbo Silhouette"),
+            (3, "Mini GT Roxy #80"),
+            (4, "Land Rover Defender 110"),
+            (5, "Ghost Player BMW M3 GTR"),
+        ):
+            static_u = url_for("static", filename=f"images/hero/hero_{idx_h}.jpg")
+            if static_u not in seen_urls:
+                seen_urls.add(static_u)
+                hero_slides.append({"url": static_u, "alt": alt_h})
 
         return render_template(
             "index.html",
             products=products,
+            hero_slides=hero_slides[:8],
+            inhand_preview=inhand_preview,
+            inhand_remaining=inhand_remaining,
+            brand_sections=brand_sections,
+            featured_brands=FEATURED_BRANDS,
+            is_filtered=is_filtered,
             categories=categories,
             conditions=CAR_CONDITIONS,
             filters={
@@ -428,17 +550,22 @@ def create_app(test_config: dict | None = None) -> Flask:
                 "availability": availability_filter,
                 "type": listing_type,
                 "sort": sort,
+                "view": view_mode,
             },
         )
 
     @app.route("/product/<int:product_id>")
     def product_detail(product_id: int):
         db = get_db()
+        vip_access = is_current_vip(db)
         row = db.execute(
             "SELECT * FROM products WHERE id = ? AND is_active = 1", (product_id,)
         ).fetchone()
         if not row:
             abort(404)
+        if row["is_vip"] and not vip_access:
+            flash("This collectible is a VIP-only drop. Ask Admin to enable VIP access on your account.", "warning")
+            return redirect(url_for("index"))
         product = dict(row)
         product["availability"] = get_availability(row["quantity"])
         product["pricing"] = compute_product_pricing(row)
@@ -447,10 +574,11 @@ def create_app(test_config: dict | None = None) -> Flask:
             fallback = product["image_url"] or url_for("car_art_svg", product_id=product_id)
             images = [{"id": 0, "media_type": "image", "media_url": fallback}]
 
-        related_rows = db.execute(
-            "SELECT * FROM products WHERE is_active = 1 AND id != ? AND category = ? ORDER BY id DESC LIMIT 4",
-            (product_id, product["category"]),
-        ).fetchall()
+        rel_sql = "SELECT * FROM products WHERE is_active = 1 AND id != ? AND category = ?"
+        if not vip_access:
+            rel_sql += " AND is_vip = 0"
+        rel_sql += " ORDER BY id DESC LIMIT 4"
+        related_rows = db.execute(rel_sql, (product_id, product["category"])).fetchall()
         related = []
         for r in related_rows:
             d = dict(r)
@@ -502,6 +630,12 @@ def create_app(test_config: dict | None = None) -> Flask:
         prod = db.execute(
             "SELECT * FROM products WHERE id = ? AND is_active = 1", (product_id,)
         ).fetchone()
+        if prod and prod["is_vip"] and not is_current_vip(db):
+            msg = "VIP access is required to purchase this collectible."
+            if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+                return jsonify({"ok": False, "message": msg}), 403
+            flash(msg, "warning")
+            return redirect(request.referrer or url_for("index"))
         if not prod or prod["quantity"] <= 0:
             msg = "Sorry, this Hot Wheels piece is currently out of stock."
             if request.headers.get("X-Requested-With") == "XMLHttpRequest":
@@ -553,6 +687,12 @@ def create_app(test_config: dict | None = None) -> Flask:
         prod = db.execute(
             "SELECT * FROM products WHERE id = ? AND is_active = 1", (product_id,)
         ).fetchone()
+        if prod and prod["is_vip"] and not is_current_vip(db):
+            msg = "VIP access is required to purchase this collectible."
+            if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+                return jsonify({"ok": False, "message": msg}), 403
+            flash(msg, "warning")
+            return redirect(request.referrer or url_for("index"))
         if not prod or prod["quantity"] <= 0:
             cart.pop(key, None)
             save_cart_dict(cart)
@@ -1946,7 +2086,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             dict(r)
             for r in db.execute(
                 """
-                SELECT u.id, u.name, u.email, u.created_at,
+                SELECT u.id, u.name, u.email, u.is_vip, u.created_at,
                        COUNT(o.id) AS order_count,
                        COALESCE(SUM(
                            CASE WHEN o.status NOT IN ('Cancelled', 'Rejected')
@@ -1965,6 +2105,38 @@ def create_app(test_config: dict | None = None) -> Flask:
             stats=_admin_stats(db),
             users=users,
         )
+
+    @app.route("/admin/users/<int:user_id>/toggle-vip", methods=["POST"])
+    @admin_required
+    def admin_toggle_user_vip(user_id: int):
+        db = get_db()
+        user = db.execute(
+            "SELECT id, name, email, is_vip FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
+        if not user:
+            abort(404)
+        new_vip = 0 if user["is_vip"] else 1
+        db.execute("UPDATE users SET is_vip = ? WHERE id = ?", (new_vip, user_id))
+        if new_vip:
+            flash(f"Granted VIP access to {user['name']} ({user['email']}).", "success")
+        else:
+            flash(f"Removed VIP access for {user['name']}.", "info")
+        return redirect(url_for("admin_users"))
+
+    @app.route("/admin/settings/marquee", methods=["POST"])
+    @admin_required
+    def admin_update_marquee():
+        db = get_db()
+        marquee_text = request.form.get("marquee_text", "").strip()
+        if not marquee_text:
+            flash("Please enter marquee announcement text.", "warning")
+            return redirect(url_for("admin_dashboard"))
+        db.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('marquee_text', ?)",
+            (marquee_text,),
+        )
+        flash("Updated top marquee banner text.", "success")
+        return redirect(url_for("admin_dashboard"))
 
     @app.route("/admin/logs")
     @admin_required
@@ -2009,6 +2181,12 @@ def create_app(test_config: dict | None = None) -> Flask:
             "admin_notify_email": admin_notify_email,
             "resend_from_email": resend_from_email,
         }
+        if "whatsapp_number" in request.form:
+            updates["whatsapp_number"] = request.form.get("whatsapp_number", "").strip()
+        if "instagram_url" in request.form:
+            updates["instagram_url"] = request.form.get("instagram_url", "").strip()
+        if "marquee_text" in request.form:
+            updates["marquee_text"] = request.form.get("marquee_text", "").strip()
         if resend_api_key:
             updates["resend_api_key"] = resend_api_key
 
@@ -2073,6 +2251,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         color = request.form.get("color", "Flame Red").strip() or "Flame Red"
         description = request.form.get("description", "").strip()
         is_prebook = 1 if request.form.get("is_prebook") == "1" else 0
+        is_vip = 1 if request.form.get("is_vip") == "1" else 0
 
         try:
             price = round(float(request.form.get("price", "0")), 2)
@@ -2117,8 +2296,8 @@ def create_app(test_config: dict | None = None) -> Flask:
                 eta, po_deadline,
                 series, year, color, image_url, description,
                 is_prebook, prebook_total_slots, prebook_advance_amount, prebook_in_stock,
-                is_active, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, 0, 1, ?, ?)
+                is_vip, is_active, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, 0, ?, 1, ?, ?)
             """,
             (
                 car_name,
@@ -2140,6 +2319,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                 is_prebook,
                 quantity if is_prebook else 0,
                 advance_amt if is_prebook else 0.0,
+                is_vip,
                 now,
                 now,
             ),
@@ -2180,6 +2360,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         quantities = request.form.getlist("bulk_quantity")
         etas = request.form.getlist("bulk_eta")
         po_deadlines = request.form.getlist("bulk_po_deadline")
+        vip_flags = request.form.getlist("bulk_is_vip")
         series_list = request.form.getlist("bulk_series")
         years = request.form.getlist("bulk_year")
         colors = request.form.getlist("bulk_color")
@@ -2210,6 +2391,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             m_num = (model_numbers[idx] if idx < len(model_numbers) else "").strip()
             eta_val = (etas[idx] if idx < len(etas) else "").strip()
             po_val = (po_deadlines[idx] if idx < len(po_deadlines) else "").strip()
+            vip_val = 1 if (vip_flags[idx] if idx < len(vip_flags) else "0") == "1" else 0
             ser = (series_list[idx] if idx < len(series_list) else "Mainline").strip() or "Mainline"
             col = (colors[idx] if idx < len(colors) else "Flame Red").strip() or "Flame Red"
             desc = (descriptions[idx] if idx < len(descriptions) else "").strip()
@@ -2241,6 +2423,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                     "model_number": m_num,
                     "eta": eta_val,
                     "po_deadline": po_val,
+                    "is_vip": vip_val,
                     "cost_price": cp,
                     "price": pr,
                     "quantity": qty,
@@ -2265,8 +2448,8 @@ def create_app(test_config: dict | None = None) -> Flask:
                         eta, po_deadline,
                         series, year, color, image_url, description,
                         is_prebook, prebook_total_slots, prebook_advance_amount, prebook_in_stock,
-                        is_active, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, 0, 0, 0, 0, 1, ?, ?)
+                        is_vip, is_active, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, 0, 0, 0, 0, ?, 1, ?, ?)
                     """,
                     (
                         item["car_name"],
@@ -2284,6 +2467,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                         item["year"],
                         item["color"],
                         item["description"],
+                        item["is_vip"],
                         now,
                         now,
                     ),
@@ -2342,6 +2526,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             description = request.form.get("description", "").strip()
             is_prebook = 1 if request.form.get("is_prebook") == "1" else 0
             prebook_in_stock = 1 if request.form.get("prebook_in_stock") == "1" else 0
+            is_vip = 1 if request.form.get("is_vip") == "1" else 0
 
             try:
                 price = round(float(request.form.get("price", "0")), 2)
@@ -2378,7 +2563,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                     eta = ?, po_deadline = ?,
                     series = ?, year = ?, color = ?, description = ?,
                     is_prebook = ?, prebook_total_slots = ?, prebook_advance_amount = ?,
-                    prebook_in_stock = ?, updated_at = ?
+                    prebook_in_stock = ?, is_vip = ?, updated_at = ?
                 WHERE id = ?
                 """,
                 (
@@ -2402,6 +2587,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                     total_slots if (is_prebook or prebook_in_stock) else 0,
                     advance_amt if (is_prebook or prebook_in_stock) else 0.0,
                     prebook_in_stock,
+                    is_vip,
                     utc_now_iso(),
                     product_id,
                 ),
@@ -2514,15 +2700,41 @@ def create_app(test_config: dict | None = None) -> Flask:
         flash(f"Updated {prod['car_name']} (₹{price:.2f} · Qty {quantity}).", "success")
         return redirect(redirect_target)
 
+    @app.route("/admin/products/<int:product_id>/delist", methods=["POST"])
+    @admin_required
+    def admin_delist_product(product_id: int):
+        db = get_db()
+        prod = db.execute("SELECT car_name FROM products WHERE id = ? AND is_active = 1", (product_id,)).fetchone()
+        if not prod:
+            abort(404)
+        db.execute(
+            "UPDATE products SET quantity = 0, updated_at = ? WHERE id = ?",
+            (utc_now_iso(), product_id),
+        )
+        flash(f"Delisted {prod['car_name']} (marked as Sold Out).", "warning")
+        next_url = request.form.get("next", "").strip()
+        if next_url and is_safe_next_url(next_url):
+            return redirect(next_url)
+        return redirect(url_for("admin_inventory"))
+
     @app.route("/admin/products/<int:product_id>/delete", methods=["POST"])
     @admin_required
     def admin_delete_product(product_id: int):
         db = get_db()
-        db.execute(
-            "UPDATE products SET is_active = 0, updated_at = ? WHERE id = ?",
-            (utc_now_iso(), product_id),
-        )
-        flash("Product archived from storefront.", "info")
+        prod = db.execute("SELECT car_name FROM products WHERE id = ?", (product_id,)).fetchone()
+        car_name = prod["car_name"] if prod else "Product"
+        ref = db.execute(
+            "SELECT 1 FROM order_items WHERE product_id = ? LIMIT 1", (product_id,)
+        ).fetchone()
+        if ref:
+            db.execute(
+                "UPDATE products SET is_active = 0, quantity = 0, updated_at = ? WHERE id = ?",
+                (utc_now_iso(), product_id),
+            )
+        else:
+            db.execute("DELETE FROM product_media WHERE product_id = ?", (product_id,))
+            db.execute("DELETE FROM products WHERE id = ?", (product_id,))
+        flash(f"Deleted {car_name} completely.", "info")
         return redirect(url_for("admin_inventory"))
 
     def _apply_order_status_change(

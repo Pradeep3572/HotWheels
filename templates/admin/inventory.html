@@ -70,7 +70,7 @@
             <span class="muted small">Click to expand / collapse</span>
           </summary>
 
-          <div class="table-wrap mt-12">
+          <div class="table-wrap mt-12 inv-desktop-table">
             <table class="data-table">
               <thead>
                 <tr>
@@ -84,12 +84,12 @@
               </thead>
               <tbody>
                 {% for car in grp['items'] %}
-                  <tr>
+                  <tr class="{% if car.quantity == 0 %}is-sold-out-row{% endif %}">
                     <td>
                       <div class="cart-item-info">
                         <img src="{{ car.image_url or url_for('car_art_svg', product_id=car.id) }}" alt="{{ car.car_name }}" class="mini-thumb">
                         <div>
-                          <a href="{{ url_for('product_detail', product_id=car.id) }}" target="_blank" rel="noopener">
+                          <a href="{{ url_for('product_detail', product_id=car.id) }}">
                             <strong>{{ car.car_name }}</strong>
                           </a>
                           <div class="muted small">{{ car.series }} &middot; {{ car.year }} &middot; {{ car.color }}</div>
@@ -101,6 +101,9 @@
                       <div class="car-badges-row mt-4">
                         <span class="cond-pill">{{ car.condition }}</span>
                         <span class="spec-chip">{{ car.packaging_format or 'Standard' }}</span>
+                        {% if car.is_vip %}
+                          <span class="vip-badge">VIP ONLY</span>
+                        {% endif %}
                       </div>
                       {% if car.is_prebook %}
                         <div class="text-warn small mt-4">Pre-Book (Adv &#8377;{{ "%.0f"|format(car.prebook_advance_amount) }})</div>
@@ -137,9 +140,15 @@
                         <a href="{{ url_for('admin_edit_product', product_id=car.id) }}" class="btn btn-outline btn-xs">
                           Edit / Media
                         </a>
+                        <form method="post" action="{{ url_for('admin_delist_product', product_id=car.id) }}">
+                          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                          <button type="submit" class="btn btn-ghost btn-xs" {% if car.quantity == 0 %}disabled{% endif %}>
+                            {{ 'Delisted' if car.quantity == 0 else 'Delist' }}
+                          </button>
+                        </form>
                         <form method="post" action="{{ url_for('admin_delete_product', product_id=car.id) }}">
                           <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-                          <button type="submit" class="btn btn-danger-ghost btn-xs">Remove</button>
+                          <button type="submit" class="btn btn-danger-ghost btn-xs">Delete</button>
                         </form>
                       </div>
                     </td>
@@ -147,6 +156,77 @@
                 {% endfor %}
               </tbody>
             </table>
+          </div>
+
+          <!-- Individual Mobile Edit Cards (No Table Scrolling on Phone) -->
+          <div class="inv-mobile-cards mt-12">
+            {% for car in grp['items'] %}
+              <article class="inv-card {% if car.quantity == 0 %}is-sold-out{% endif %}">
+                <div class="inv-card-top">
+                  <img
+                    src="{{ car.image_url or url_for('car_art_svg', product_id=car.id) }}"
+                    alt="{{ car.car_name }}"
+                    class="inv-card-thumb"
+                    loading="lazy"
+                  >
+                  <div class="inv-card-head">
+                    <a href="{{ url_for('product_detail', product_id=car.id) }}" class="inv-card-title">
+                      {{ car.car_name }}
+                    </a>
+                    <div class="muted small">{{ car.category }} &middot; {{ car.scale or '1:64' }} &middot; {{ car.packaging_format or 'Standard' }}</div>
+                    <div class="inv-card-badges mt-4">
+                      <span class="cond-pill">{{ car.condition }}</span>
+                      {% if car.is_vip %}
+                        <span class="vip-badge">VIP ONLY</span>
+                      {% endif %}
+                      <span class="avail-badge avail-{{ car.availability.tier }}">
+                        {{ car.availability.label }} ({{ car.quantity }})
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="inv-card-meta">
+                  <div>
+                    <strong class="inv-price">&#8377;{{ "%.2f"|format(car.price) }}</strong>
+                    {% if car.cost_price %}
+                      <span class="muted small">&middot; Cost &#8377;{{ "%.2f"|format(car.cost_price) }}</span>
+                    {% endif %}
+                  </div>
+                  <span class="muted small">{{ car.photo_count }}/8 photos &middot; {{ car.video_count }}/2 vids</span>
+                </div>
+
+                <div class="inv-card-actions-grid">
+                  <button
+                    type="button"
+                    class="btn btn-primary btn-xs"
+                    data-quick-edit
+                    data-url="{{ url_for('admin_update_product', product_id=car.id) }}"
+                    data-name="{{ car.car_name }}"
+                    data-price="{{ '%.2f'|format(car.price) }}"
+                    data-cost-price="{{ '%.2f'|format(car.cost_price) if car.cost_price else '' }}"
+                    data-quantity="{{ car.quantity }}"
+                    data-eta="{{ car.eta or '' }}"
+                    data-po-deadline="{{ car.po_deadline or '' }}"
+                  >
+                    Quick Edit
+                  </button>
+                  <a href="{{ url_for('admin_edit_product', product_id=car.id) }}" class="btn btn-outline btn-xs">
+                    Edit / Media
+                  </a>
+                  <form method="post" action="{{ url_for('admin_delist_product', product_id=car.id) }}">
+                    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="btn btn-ghost btn-xs btn-block" {% if car.quantity == 0 %}disabled{% endif %}>
+                      {{ 'Delisted (Sold Out)' if car.quantity == 0 else 'Delist (Sold Out)' }}
+                    </button>
+                  </form>
+                  <form method="post" action="{{ url_for('admin_delete_product', product_id=car.id) }}">
+                    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="btn btn-danger-ghost btn-xs btn-block">Delete</button>
+                  </form>
+                </div>
+              </article>
+            {% endfor %}
           </div>
         </details>
       {% endif %}

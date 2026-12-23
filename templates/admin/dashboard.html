@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Admin Overview — HotWheels Vault{% endblock %}
+{% block title %}Admin Overview — Mini Motors Market{% endblock %}
 
 {% block content %}
 {% include "admin/_admin_nav.html" %}
@@ -25,6 +25,26 @@
     <strong class="stat-val profit-val">&#8377;{{ "%.2f"|format(stats.total_profit) }}</strong>
     <span class="stat-sub">After &#8377;{{ "%.2f"|format(stats.total_cost) }} cost price</span>
   </a>
+</section>
+
+<!-- Quick Marquee Text Editor Right on Overview -->
+<section class="card mb-12">
+  <div class="section-head">
+    <h3>Top Announcement Marquee</h3>
+    <p class="muted small">Edit the scrolling banner text at the top of the store. Separate announcements with <code>&bull;</code></p>
+  </div>
+  <form method="post" action="{{ url_for('admin_update_marquee') }}" class="search-row mt-8">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <input
+      type="text"
+      name="marquee_text"
+      value="{{ settings.get('marquee_text', 'WELCOME TO MINI MOTORS MARKET • SEALED, OPEN PIECE & PRE-BOOK DROPS') }}"
+      placeholder="Announcement 1 • Announcement 2"
+      required
+      class="input search-input"
+    >
+    <button type="submit" class="btn btn-primary">Save Marquee</button>
+  </form>
 </section>
 
 <section class="quick-grid">

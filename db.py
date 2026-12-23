@@ -9,7 +9,18 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.environ.get("HOTWHEELS_DATA_DIR", "").strip() or BASE_DIR
 DEFAULT_DB_PATH = os.environ.get("HOTWHEELS_DATABASE", "").strip() or os.path.join(DATA_DIR, "hotwheels.db")
 
+FEATURED_BRANDS = (
+    "Hot Wheels",
+    "Mini GT",
+    "Ghost Player",
+    "Kinsmart",
+)
+
 DEFAULT_CATEGORIES = [
+    "Hot Wheels",
+    "Mini GT",
+    "Ghost Player",
+    "Kinsmart",
     "BMW",
     "Porsche",
     "JDM",
@@ -104,6 +115,7 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
                 email TEXT NOT NULL UNIQUE,
                 canonical_email TEXT NOT NULL DEFAULT '',
                 password_hash TEXT NOT NULL,
+                is_vip INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL
             );
 
@@ -135,6 +147,7 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
                 prebook_in_stock INTEGER NOT NULL DEFAULT 0,
                 eta TEXT NOT NULL DEFAULT '',
                 po_deadline TEXT NOT NULL DEFAULT '',
+                is_vip INTEGER NOT NULL DEFAULT 0,
                 is_active INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
@@ -237,6 +250,7 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
 
         # Safe additive migrations for existing DB files
         _ensure_column(conn, "users", "canonical_email", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "users", "is_vip", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "products", "packaging_format", "TEXT NOT NULL DEFAULT 'Standard'")
         _ensure_column(conn, "products", "scale", "TEXT NOT NULL DEFAULT '1:64'")
         _ensure_column(conn, "products", "model_number", "TEXT NOT NULL DEFAULT ''")
@@ -248,6 +262,7 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
         _ensure_column(conn, "products", "prebook_in_stock", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "products", "eta", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "products", "po_deadline", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "products", "is_vip", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "orders", "order_type", "TEXT NOT NULL DEFAULT 'standard'")
         _ensure_column(conn, "orders", "subtotal_amount", "REAL NOT NULL DEFAULT 0")
         _ensure_column(conn, "orders", "discount_amount", "REAL NOT NULL DEFAULT 0")
@@ -303,6 +318,7 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
                     prebook_in_stock INTEGER NOT NULL DEFAULT 0,
                     eta TEXT NOT NULL DEFAULT '',
                     po_deadline TEXT NOT NULL DEFAULT '',
+                    is_vip INTEGER NOT NULL DEFAULT 0,
                     is_active INTEGER NOT NULL DEFAULT 1,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
@@ -354,11 +370,16 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
         resend_from = os.environ.get("RESEND_FROM_EMAIL", "onboarding@resend.dev").strip()
         default_settings = {
             "upi_id": os.environ.get("HOTWHEELS_UPI_ID", "hotwheelsvault@okaxis"),
-            "payee_name": os.environ.get("HOTWHEELS_PAYEE_NAME", "HotWheels Diecast Vault"),
+            "payee_name": os.environ.get("HOTWHEELS_PAYEE_NAME", "Mini Motors Market"),
             "store_note": "Pay exact order total via any UPI app and upload your UTR & payment screenshot below.",
             "admin_notify_email": admin_gmail,
             "resend_api_key": os.environ.get("RESEND_API_KEY", ""),
             "resend_from_email": resend_from,
+            "whatsapp_number": os.environ.get("HOTWHEELS_WHATSAPP", "+91 81973 70851"),
+            "instagram_url": os.environ.get(
+                "HOTWHEELS_INSTAGRAM", "https://www.instagram.com/mini_motors_market.42/"
+            ),
+            "marquee_text": "WELCOME TO MINI MOTORS MARKET • SEALED, OPEN PIECE & PRE-BOOK DROPS • DELHIVERY TRACKED DISPATCH • DIRECT UPI CHECKOUT",
         }
         for key, value in default_settings.items():
             conn.execute(
@@ -370,6 +391,10 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
         conn.execute(
             "UPDATE settings SET value = ? WHERE key = 'admin_notify_email' AND value IN ('', 'admin@hotwheelsvault.local')",
             (admin_gmail,),
+        )
+        conn.execute(
+            "UPDATE settings SET value = ? WHERE key = 'instagram_url' AND value IN ('', 'https://www.instagram.com/')",
+            ("https://www.instagram.com/mini_motors_market.42/",),
         )
 
         # Seed initial Hot Wheels inventory if empty
@@ -604,6 +629,230 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
                         """,
                         (p["id"], p["image_url"], now),
                     )
+
+        # Populate 10 iconic collector drops across Mini GT, Ghost Player, Hot Wheels & Kinsmart once
+        seeded_row = conn.execute(
+            "SELECT value FROM settings WHERE key = 'featured_brands_seeded'"
+        ).fetchone()
+        if not seeded_row:
+            has_featured = conn.execute(
+                "SELECT 1 FROM products WHERE category IN ('Hot Wheels', 'Mini GT', 'Ghost Player', 'Kinsmart') LIMIT 1"
+            ).fetchone()
+            if not has_featured:
+                featured_cars = [
+                    (
+                        "Mini GT S0021 Porsche 911 (992.1) Rubystone Red Set",
+                        "Mini GT",
+                        "New/Sealed",
+                        "Box",
+                        "1:64",
+                        "MGT-S0021",
+                        3500.0,
+                        4499.0,
+                        6,
+                        "Mini GT Box Set",
+                        2025,
+                        "Rubystone Red",
+                        "/static/images/cars/porsche_gt3rs.svg",
+                        "Collector 4-car Porsche 911 (992.1) Rubystone Red box set in 1:64 scale.",
+                        0,
+                        0,
+                        0.0,
+                    ),
+                    (
+                        "MINI GT Porsche 911 (992) GT3 RS Weissach RingTaxi",
+                        "Mini GT",
+                        "New/Sealed",
+                        "Blister",
+                        "1:64",
+                        "MGT-1178-BL",
+                        1050.0,
+                        1499.0,
+                        8,
+                        "Mini GT Blister",
+                        2025,
+                        "Red / White RingTaxi",
+                        "/static/images/cars/porsche_gt3rs.svg",
+                        "Detailed Porsche 911 (992) GT3 RS Weissach RingTaxi livery in sealed blister.",
+                        0,
+                        0,
+                        0.0,
+                    ),
+                    (
+                        "MINI GT Porsche 911 (992) GT3 RS Weissach RingTaxi (Box)",
+                        "Mini GT",
+                        "New/Sealed",
+                        "Box",
+                        "1:64",
+                        "MGT-1178-BX",
+                        980.0,
+                        1399.0,
+                        11,
+                        "Mini GT Collector Box",
+                        2025,
+                        "Red / White RingTaxi",
+                        "/static/images/cars/porsche_gt3rs.svg",
+                        "Collector box edition Porsche 911 (992) GT3 RS Weissach RingTaxi.",
+                        0,
+                        0,
+                        0.0,
+                    ),
+                    (
+                        "Nissan LB-Silhouette WORKS GT 35GT-RR Ver.1",
+                        "Mini GT",
+                        "New/Sealed",
+                        "Box",
+                        "1:64",
+                        "MGT-0806",
+                        980.0,
+                        1399.0,
+                        5,
+                        "Liberty Walk",
+                        2025,
+                        "Stealth Matte Black",
+                        "/static/images/cars/nissan_r34.svg",
+                        "Widebody Liberty Walk GT-R 35GT-RR casting in factory sealed box.",
+                        0,
+                        0,
+                        0.0,
+                    ),
+                    (
+                        "Mini GT #1218 Porsche 911 GT3 R #77 Rexy",
+                        "Mini GT",
+                        "New/Sealed",
+                        "Blister",
+                        "1:64",
+                        "MGT-1218",
+                        1300.0,
+                        1899.0,
+                        0,
+                        "IMSA Sebring Winner",
+                        2025,
+                        "AO Racing Green",
+                        "/static/images/hero/hero_3.jpg",
+                        "AO Racing 2025 IMSA Sebring Class Winner Rexy #77 Porsche 911 GT3 R.",
+                        0,
+                        0,
+                        0.0,
+                    ),
+                    (
+                        "Ghost Player BMW M3 GT2 - Acrylic",
+                        "Ghost Player",
+                        "New/Sealed",
+                        "Acrylic",
+                        "1:64",
+                        "GP-M3GT2",
+                        2200.0,
+                        2999.0,
+                        2,
+                        "Ghost Player Acrylic",
+                        2025,
+                        "Silver / Blue Racing",
+                        "/static/images/hero/hero_5.jpg",
+                        "Iconic racing livery BMW M3 GT2 on display plinth with acrylic case.",
+                        0,
+                        0,
+                        0.0,
+                    ),
+                    (
+                        "Ghost Player Nissan Skyline GT-R R34 Z-Tune - Acrylic",
+                        "Ghost Player",
+                        "New/Sealed",
+                        "Acrylic",
+                        "1:64",
+                        "GP-R34Z",
+                        2300.0,
+                        3199.0,
+                        4,
+                        "Ghost Player Acrylic",
+                        2025,
+                        "Midnight Purple",
+                        "/static/images/hero/hero_2.jpg",
+                        "Limited run R34 Z-Tune in display acrylic enclosure.",
+                        0,
+                        0,
+                        0.0,
+                    ),
+                    (
+                        "Hot Wheels Ferrari LaFerrari EuroSpeed",
+                        "Hot Wheels",
+                        "New/Sealed",
+                        "Blister",
+                        "1:64",
+                        "HW-LAF01",
+                        1300.0,
+                        1799.0,
+                        5,
+                        "EuroSpeed",
+                        2025,
+                        "Rosso Corsa",
+                        "/static/images/hero/hero_1.jpg",
+                        "Rare Hot Wheels EuroSpeed Ferrari LaFerrari on factory sealed blister.",
+                        0,
+                        0,
+                        0.0,
+                    ),
+                    (
+                        "Hot Wheels El Segundo Coupé × Bully Goat",
+                        "Hot Wheels",
+                        "New/Sealed",
+                        "Blister",
+                        "1:64",
+                        "HW-EL02",
+                        220.0,
+                        358.0,
+                        14,
+                        "Mainline",
+                        2025,
+                        "Crimson Red",
+                        "/static/images/cars/twin_mill.svg",
+                        "Sleek Hot Wheels Mainline coupe casting on mint card.",
+                        0,
+                        0,
+                        0.0,
+                    ),
+                    (
+                        "Kinsmart Land Rover Defender 110",
+                        "Kinsmart",
+                        "New/Sealed",
+                        "Standard",
+                        "1:32",
+                        "KS-DEF110",
+                        350.0,
+                        550.0,
+                        7,
+                        "Kinsmart Off-Road",
+                        2025,
+                        "Fuji White",
+                        "/static/images/hero/hero_4.jpg",
+                        "1:32 diecast Land Rover Defender 110 with opening doors and pull-back action.",
+                        0,
+                        0,
+                        0.0,
+                    ),
+                ]
+                for fc in featured_cars:
+                    cur = conn.execute(
+                        """
+                        INSERT INTO products
+                        (car_name, category, condition, packaging_format, scale, model_number,
+                         cost_price, price, quantity, series, year, color, image_url, description,
+                         is_prebook, prebook_total_slots, prebook_advance_amount, prebook_in_stock,
+                         is_active, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?)
+                        """,
+                        (*fc, now, now),
+                    )
+                    conn.execute(
+                        """
+                        INSERT INTO product_media (product_id, media_type, media_url, sort_order, created_at)
+                        VALUES (?, 'image', ?, 0, ?)
+                        """,
+                        (cur.lastrowid, fc[12], now),
+                    )
+            conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('featured_brands_seeded', '1')"
+            )
     finally:
         conn.close()
 

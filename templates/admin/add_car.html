@@ -142,6 +142,13 @@
           </div>
         </div>
 
+        <div class="prebook-admin-toggle mt-8">
+          <label class="checkbox-label">
+            <input type="checkbox" name="is_vip" value="1" id="is-vip-checkbox">
+            <span>&#11088; VIP Only Drop (Only registered buyers granted VIP access can view &amp; purchase)</span>
+          </label>
+        </div>
+
         <div class="form-grid-3 mt-12">
           <div class="field">
             <label class="field-cap" for="series">SERIES</label>
@@ -289,7 +296,7 @@
             </div>
           </div>
 
-          <div class="form-grid">
+          <div class="form-grid-3">
             <div class="field">
               <label class="field-cap">ETA (OPTIONAL)</label>
               <input type="text" name="bulk_eta" placeholder="e.g., Q4 2025" class="input input-dark">
@@ -297,6 +304,13 @@
             <div class="field">
               <label class="field-cap">PO DEADLINE (OPTIONAL)</label>
               <input type="date" name="bulk_po_deadline" class="input input-dark">
+            </div>
+            <div class="field">
+              <label class="field-cap">VIP ACCESS</label>
+              <select name="bulk_is_vip" class="input input-dark">
+                <option value="0" selected>Public Drop</option>
+                <option value="1">VIP Only Drop</option>
+              </select>
             </div>
           </div>
 

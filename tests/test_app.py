@@ -92,9 +92,18 @@ class HotWheelsEcommerceTests(unittest.TestCase):
     def test_browse_search_filter_new_tab_links_and_free_cart(self):
         res = self.client.get("/")
         self.assertEqual(res.status_code, 200)
-        self.assertIn(b"BMW M3 E46 GTR", res.data)
-        self.assertIn(b'target="_blank"', res.data)
+        self.assertIn(b"Mini Motors Market", res.data)
+        self.assertIn(b"mini_motors_dp.png", res.data)
+        self.assertIn(b"images/hero/hero_1.jpg", res.data)
+        self.assertIn(b"images/hero/hero_2.jpg", res.data)
+        self.assertIn(b"mini_motors_market.42", res.data)
+        self.assertIn(b"Mini GT S0021 Porsche 911", res.data)
         self.assertIn(b"/product/", res.data)
+        # Internal product links stay in same tab (no target="_blank" on mm-card-title)
+        self.assertNotIn(b'target="_blank" rel="noopener" class="mm-card-title"', res.data)
+
+        res_all = self.client.get("/?view=all")
+        self.assertIn(b"BMW M3 E46 GTR", res_all.data)
 
         res_bmw = self.client.get("/?category=BMW")
         self.assertIn(b"BMW M3 E46 GTR", res_bmw.data)
@@ -103,6 +112,16 @@ class HotWheelsEcommerceTests(unittest.TestCase):
         res_search = self.client.get("/?q=M4&condition=Open+Piece")
         self.assertIn(b"BMW M4 GT3", res_search.data)
         self.assertNotIn(b"BMW M3 E46 GTR", res_search.data)
+
+        # Model-name partial / multi-token matching (not exact match)
+        res_partial = self.client.get("/?q=skyline+r34")
+        self.assertIn(b"Nissan Skyline GT-R (BNR34)", res_partial.data)
+        res_gtr = self.client.get("/?q=gtr")
+        self.assertIn(b"BMW M3 E46 GTR", res_gtr.data)
+        self.assertIn(b"Nissan Skyline GT-R (BNR34)", res_gtr.data)
+        # Non-model words in description shouldn't falsely match unrelated cars
+        res_desc_only = self.client.get("/?q=flames")
+        self.assertNotIn(b"BMW M3 E46 GTR", res_desc_only.data)
 
         res_low = self.client.get("/?availability=low")
         self.assertIn(b"McLaren F1 GTR", res_low.data)
@@ -1264,6 +1283,188 @@ class HotWheelsEcommerceTests(unittest.TestCase):
         pdp = self.client.get(f"/product/{car['id']}")
         self.assertIn(b"Q4 2025", pdp.data)
         self.assertIn(b"2025-11-30", pdp.data)
+
+    def test_featured_brands_horizontal_scroll_delist_delete_and_social_links(self):
+        # 1. Homepage renders Featured Brands, Horizontal In-Hand Stock (10 + Remaining), & WhatsApp/Instagram links
+        home = self.client.get("/")
+        self.assertEqual(home.status_code, 200)
+        for brand in (b"Hot Wheels", b"Mini GT", b"Ghost Player", b"Kinsmart"):
+            self.assertIn(brand, home.data)
+        self.assertIn(b"mm-carousel-scroller", home.data)
+        self.assertIn(b"In-Hand Stock", home.data)
+        self.assertIn(b"More Drops", home.data)
+        self.assertIn(b"Mini GT S0021 Porsche 911", home.data)
+        self.assertIn(b"Hot Wheels Ferrari LaFerrari EuroSpeed", home.data)
+        self.assertIn(b"Ghost Player BMW M3 GT2 - Acrylic", home.data)
+        self.assertIn(b"Kinsmart Land Rover Defender 110", home.data)
+        self.assertNotIn(b"Trucks &amp; SUVs", home.data)
+        self.assertIn(b"https://wa.me/", home.data)
+        self.assertIn(b"Hey%20Minimotors", home.data)
+        self.assertIn(b"Instagram", home.data)
+
+        # Static caching header check
+        css_res = self.client.get("/static/css/style.css")
+        try:
+            self.assertIn("max-age=86400", css_res.headers.get("Cache-Control", ""))
+        finally:
+            css_res.close()
+
+        # 2. Admin can configure WhatsApp, Instagram, & Marquee Text in Payment Settings
+        admin_c = self.app.test_client()
+        self._login_admin(admin_c)
+        pay_page = admin_c.get("/admin/payment")
+        upd_social = admin_c.post(
+            "/admin/settings/upi",
+            data={
+                "_csrf_token": self._extract_csrf(pay_page.data),
+                "upi_id": "hotwheelsvault@okaxis",
+                "payee_name": "Mini Motors Market",
+                "store_note": "Fast dispatch",
+                "admin_notify_email": "pradeeprdhoni@gmail.com",
+                "resend_from_email": "onboarding@resend.dev",
+                "whatsapp_number": "+91 98765 43210",
+                "instagram_url": "https://www.instagram.com/mini_motors_market.42/",
+                "marquee_text": "SUNDAY MEGA DROP • FREE STICKERS ON ALL ORDERS",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(upd_social.status_code, 200)
+        home_social = self.client.get("/")
+        self.assertIn(b"https://wa.me/919876543210?text=Hey%20Minimotors", home_social.data)
+        self.assertIn(b"https://www.instagram.com/mini_motors_market.42/", home_social.data)
+        self.assertIn(b"SUNDAY MEGA DROP", home_social.data)
+        self.assertIn(b"FREE STICKERS ON ALL ORDERS", home_social.data)
+
+        # Logged-in buyer sees Name (not raw email) and red Logout button
+        buyer_nav = self.app.test_client()
+        self._register_and_login_buyer(buyer_nav, "Pradeep Collector", "pradeep.buyer@gmail.com", "/")
+        logged_home = buyer_nav.get("/")
+        self.assertIn(b"Pradeep Collector", logged_home.data)
+        self.assertNotIn(b">pradeep.buyer@gmail.com<", logged_home.data)
+        self.assertIn(b"btn-logout-red", logged_home.data)
+
+        # 3. Inventory renders mobile individual cards plus Delist (Sold Out grey) and Delete
+        inv = admin_c.get("/admin/inventory")
+        self.assertIn(b"inv-mobile-cards", inv.data)
+        self.assertIn(b"Delist", inv.data)
+        self.assertIn(b"Delete", inv.data)
+
+        car_delist = self._get_product_by_name("BMW M4 GT3")
+        delist_res = admin_c.post(
+            f"/admin/products/{car_delist['id']}/delist",
+            data={"_csrf_token": self._extract_csrf(inv.data)},
+            follow_redirects=True,
+        )
+        self.assertEqual(delist_res.status_code, 200)
+        self.assertEqual(self._get_product_by_name("BMW M4 GT3")["quantity"], 0)
+        view_all = self.client.get("/?category=BMW")
+        self.assertIn(b"is-sold-out", view_all.data)
+        self.assertIn(b"Sold Out", view_all.data)
+
+        # Delete removes product completely
+        car_delete = self._get_product_by_name("Twin Mill III")
+        inv2 = admin_c.get("/admin/inventory")
+        del_res = admin_c.post(
+            f"/admin/products/{car_delete['id']}/delete",
+            data={"_csrf_token": self._extract_csrf(inv2.data)},
+            follow_redirects=True,
+        )
+        self.assertEqual(del_res.status_code, 200)
+        self.assertIsNone(self._get_product_by_name("Twin Mill III"))
+
+    def test_vip_members_vip_only_cars_and_dashboard_marquee(self):
+        admin_c = self.app.test_client()
+        dash = self._login_admin(admin_c)
+        self.assertIn(b"Top Announcement Marquee", dash.data)
+
+        # 1. Admin updates marquee directly from Overview dashboard
+        m_res = admin_c.post(
+            "/admin/settings/marquee",
+            data={
+                "_csrf_token": self._extract_csrf(dash.data),
+                "marquee_text": "VIP EARLY ACCESS • FLASH DROP LIVE",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(m_res.status_code, 200)
+        self.assertIn(b"VIP EARLY ACCESS", self.client.get("/").data)
+
+        # 2. Admin adds a VIP-only car
+        add_pg = admin_c.get("/admin/add-car")
+        vip_add = admin_c.post(
+            "/admin/products/add",
+            data={
+                "_csrf_token": self._extract_csrf(add_pg.data),
+                "car_name": "Mini GT VIP Chase Chrome R34",
+                "category": "Mini GT",
+                "condition": "New/Sealed",
+                "packaging_format": "Box",
+                "scale": "1:64",
+                "price": "5999",
+                "quantity": "3",
+                "is_vip": "1",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(vip_add.status_code, 200)
+        vip_car = self._get_product_by_name("Mini GT VIP Chase Chrome R34")
+        self.assertEqual(vip_car["is_vip"], 1)
+
+        # 3. Guest & non-VIP buyer cannot see or open or add VIP car to cart
+        guest_home = self.client.get("/")
+        self.assertNotIn(b"Mini GT VIP Chase Chrome R34", guest_home.data)
+        guest_pdp = self.client.get(f"/product/{vip_car['id']}", follow_redirects=True)
+        self.assertIn(b"VIP-only drop", guest_pdp.data)
+
+        buyer_c = self.app.test_client()
+        self._register_and_login_buyer(buyer_c, "VIP Collector", "vip.collector@gmail.com", "/")
+        nonvip_home = buyer_c.get("/")
+        self.assertNotIn(b"Mini GT VIP Chase Chrome R34", nonvip_home.data)
+        blocked_cart = buyer_c.post(
+            "/cart/add",
+            data={
+                "_csrf_token": self._extract_csrf(nonvip_home.data),
+                "product_id": vip_car["id"],
+                "quantity": 1,
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"VIP access is required", blocked_cart.data)
+
+        # 4. Admin grants VIP access to buyer on /admin/users
+        users_pg = admin_c.get("/admin/users")
+        self.assertIn(b"Make VIP", users_pg.data)
+        conn = get_connection(self.db_path)
+        try:
+            u_row = conn.execute("SELECT id FROM users WHERE email = 'vip.collector@gmail.com'").fetchone()
+            uid = u_row["id"]
+        finally:
+            conn.close()
+
+        grant_res = admin_c.post(
+            f"/admin/users/{uid}/toggle-vip",
+            data={"_csrf_token": self._extract_csrf(users_pg.data)},
+            follow_redirects=True,
+        )
+        self.assertEqual(grant_res.status_code, 200)
+        self.assertIn(b"VIP MEMBER", grant_res.data)
+
+        # 5. VIP buyer now sees VIP badge, sees VIP car, and can add it to cart
+        vip_home = buyer_c.get("/")
+        self.assertIn(b"Mini GT VIP Chase Chrome R34", vip_home.data)
+        self.assertIn(b"VIP ONLY", vip_home.data)
+        vip_pdp = buyer_c.get(f"/product/{vip_car['id']}")
+        self.assertEqual(vip_pdp.status_code, 200)
+        ok_cart = buyer_c.post(
+            "/cart/add",
+            data={
+                "_csrf_token": self._extract_csrf(vip_pdp.data),
+                "product_id": vip_car["id"],
+                "quantity": 1,
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"Added Mini GT VIP Chase Chrome R34 to cart.", ok_cart.data)
 
 
 if __name__ == "__main__":

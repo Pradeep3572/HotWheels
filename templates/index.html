@@ -1,37 +1,195 @@
 {% extends "base.html" %}
-{% block title %}HotWheels Vault — Browse 1:64 Diecast Cars{% endblock %}
+{% block title %}Mini Motors Market — Collector Diecast Marketplace{% endblock %}
+
+{% macro render_car_card(car) -%}
+  <article class="car-card mm-card {% if not car.availability.in_stock %}is-sold-out{% endif %}">
+    <a href="{{ url_for('product_detail', product_id=car.id) }}" class="mm-thumb-link">
+      <div class="mm-thumb-box">
+        <img
+          src="{{ car.image_url or url_for('car_art_svg', product_id=car.id) }}"
+          alt="{{ car.car_name }}"
+          loading="lazy"
+          decoding="async"
+          class="mm-card-img"
+        >
+        {% if car.is_prebook %}
+          <span class="prebook-tag">PRE-BOOK</span>
+        {% endif %}
+        {% if car.is_vip %}
+          <span class="vip-tag">&#11088; VIP ONLY</span>
+        {% endif %}
+      </div>
+    </a>
+
+    <div class="mm-card-body">
+      <div class="mm-meta-row">
+        <span class="mm-meta-brand">{{ car.category }}</span>
+        <span class="mm-meta-dot" aria-hidden="true"></span>
+        <span class="mm-meta-scale">{{ car.scale or '1:64' }}</span>
+        {% if car.packaging_format and car.packaging_format != 'Standard' %}
+          <span class="mm-meta-dot" aria-hidden="true"></span>
+          <span class="mm-meta-pkg pkg-{{ (car.packaging_format or 'Standard')|lower|replace(' ', '-')|replace('(', '')|replace(')', '')|replace('+', '-') }}">
+            {% if car.packaging_format == 'Box' %}&#128230; {% elif car.packaging_format == 'Blister' %}&#127991; {% elif car.packaging_format == 'Acrylic' %}&#128142; {% elif car.packaging_format == 'Both (Box+Blister)' %}&#9889; {% endif %}{{ car.packaging_format }}
+          </span>
+        {% endif %}
+      </div>
+
+      <a href="{{ url_for('product_detail', product_id=car.id) }}" class="mm-card-title">
+        {{ car.car_name }}
+      </a>
+
+      <div class="mm-price-row">
+        <div>
+          <p class="mm-price">&#8377;{{ "%.2f"|format(car.pricing.payable_unit_price) }}</p>
+        </div>
+        {% if car.is_prebook %}
+          <div class="mm-prebook-right">
+            <span class="mm-prebook-lbl"><span class="pulse-dot emerald-dot" aria-hidden="true"></span>PRE-ORDER</span>
+            <span class="mm-prebook-full">Total &#8377;{{ "%.0f"|format(car.pricing.full_unit_price) }}</span>
+          </div>
+        {% elif car.availability.tier == 'low' and car.quantity > 0 %}
+          <span class="mm-low-stock"><span class="pulse-dot" aria-hidden="true"></span>{{ car.quantity }} left</span>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="mm-card-cta-wrap">
+      {% if car.availability.in_stock %}
+        <form method="post" action="{{ url_for('cart_add') }}" class="add-cart-form">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="product_id" value="{{ car.id }}">
+          <input type="hidden" name="quantity" value="1">
+          <button type="submit" class="btn btn-primary mm-cta-btn">
+            {{ '⚡ Pre-Book Now' if car.is_prebook else '+ Add to Garage' }}
+          </button>
+        </form>
+      {% else %}
+        <button type="button" class="btn btn-disabled mm-cta-btn" disabled>Sold Out</button>
+      {% endif %}
+    </div>
+  </article>
+{%- endmacro %}
 
 {% block content %}
-<section class="hero">
-  <div class="hero-copy">
-    <span class="eyebrow">COLLECTOR GRADE DIECAST</span>
-    <h1>Hunt Rare Hot Wheels.<br>Sealed, Open &amp; Pre-Book.</h1>
-    <p>
-      Browse free &amp; build your cart anytime. Tap any car to inspect full gallery &amp; packaging details.
-    </p>
+<!-- Rotational Stock Showcase Banner + Overlapping DP Identity -->
+<section class="mm-hero-wrap">
+  <div class="mm-hero-banner" id="hero-showcase">
+    {% set slides = hero_slides if hero_slides is defined and hero_slides else [
+      {'url': url_for('static', filename='images/hero/hero_1.jpg') ~ '?v=' ~ asset_v, 'alt': 'Mini Motors Market Garage'},
+      {'url': url_for('static', filename='images/hero/hero_2.jpg') ~ '?v=' ~ asset_v, 'alt': 'Skyline Turbo Silhouette'},
+      {'url': url_for('static', filename='images/hero/hero_3.jpg') ~ '?v=' ~ asset_v, 'alt': 'Mini GT Roxy #80'},
+      {'url': url_for('static', filename='images/hero/hero_4.jpg') ~ '?v=' ~ asset_v, 'alt': 'Land Rover Defender 110'},
+      {'url': url_for('static', filename='images/hero/hero_5.jpg') ~ '?v=' ~ asset_v, 'alt': 'Ghost Player BMW M3 GTR'}
+    ] %}
+    {% for sl in slides %}
+      <div class="mm-hero-slide {% if loop.first %}is-active{% endif %}">
+        <img
+          src="{{ sl.url }}"
+          alt="{{ sl.alt }}"
+          class="mm-hero-img"
+          decoding="async"
+        >
+      </div>
+    {% endfor %}
+    <div class="mm-hero-vignette" aria-hidden="true"></div>
   </div>
-  <div class="hero-legend">
-    <div class="legend-title">Live Stock Tiers</div>
-    <div class="legend-pills">
-      <span class="avail-badge avail-high">High (10+)</span>
-      <span class="avail-badge avail-limited">Limited (4–9)</span>
-      <span class="avail-badge avail-low">Low (1–3)</span>
+
+  <div class="mm-identity-row">
+    <div class="mm-avatar-box">
+      <img
+        src="{{ url_for('static', filename='images/mini_motors_dp.png') }}?v={{ asset_v }}"
+        alt="Mini Motors Market DP"
+        class="mm-avatar-dp"
+      >
     </div>
+    <div class="mm-identity-copy">
+      <h1>Mini Motors Market</h1>
+      <p>
+        Welcome to Mini Motors Market &middot; Hub for diecast collectors across Hot Wheels, Mini GT, Ghost Player &amp; Kinsmart.
+      </p>
+      {% if whatsapp_href or instagram_url %}
+        <div class="connect-links-row mt-8">
+          {% if whatsapp_href %}
+            <a href="{{ whatsapp_href }}" target="_blank" rel="noopener" class="connect-pill connect-wa">
+              &#128172; WhatsApp
+            </a>
+          {% endif %}
+          {% if instagram_url %}
+            <a href="{{ instagram_url }}" target="_blank" rel="noopener" class="connect-pill connect-ig">
+              &#128247; Instagram
+            </a>
+          {% endif %}
+        </div>
+      {% endif %}
+    </div>
+    <div class="hero-legend">
+      <div class="legend-title">LIVE STOCK TIERS</div>
+      <div class="legend-pills">
+        <span class="avail-badge avail-high">High (10+)</span>
+        <span class="avail-badge avail-limited">Limited (4–9)</span>
+        <span class="avail-badge avail-low">Low (1–3)</span>
+      </div>
+    </div>
+  </div>
+  <div class="mm-hairline-divider"></div>
+</section>
+
+<!-- Brands & Garage Horizontal Showcase -->
+<section class="brands-section">
+  <div class="mm-section-head">
+    <div>
+      <h2>Brands</h2>
+    </div>
+    <a href="{{ url_for('index', view='all') }}" class="view-all-link">VIEW ALL &rarr;</a>
+  </div>
+
+  <div class="brands-strip">
+    {% for brand in featured_brands %}
+      <a
+        href="{{ url_for('index', category=brand, type=filters.type, condition=filters.condition, availability=filters.availability, sort=filters.sort) }}"
+        class="brand-showcase-card {% if filters.category == brand %}is-selected{% endif %}"
+      >
+        <span class="brand-sheen" aria-hidden="true"></span>
+        <span class="brand-card-title">{{ brand }}</span>
+      </a>
+    {% endfor %}
+    <a href="{{ url_for('index', view='all') }}" class="brand-viewall-card">
+      <span class="brand-viewall-ico">&#10024;</span>
+      <span class="brand-viewall-title">View All</span>
+      <span class="brand-viewall-sub">All {{ featured_brands|length }} Brands</span>
+    </a>
   </div>
 </section>
 
-<section class="filter-panel">
-  <form method="get" action="{{ url_for('index') }}" class="filter-form">
+<!-- Segmented Filter Pill Bar + Model Name Search + Sideways-Scrollable Filters -->
+<section class="filter-panel mm-filter-panel">
+  <div class="segmented-bar" role="navigation" aria-label="Listing Type">
+    <a
+      href="{{ url_for('index', type='all', q=filters.q, category=filters.category, condition=filters.condition, availability=filters.availability, sort=filters.sort) }}"
+      class="seg-pill {% if filters.type == 'all' %}active{% endif %}"
+    >All</a>
+    <a
+      href="{{ url_for('index', type='standard', q=filters.q, category=filters.category, condition=filters.condition, availability=filters.availability, sort=filters.sort) }}"
+      class="seg-pill {% if filters.type == 'standard' %}active{% endif %}"
+    >In-Stock</a>
+    <a
+      href="{{ url_for('index', type='prebook', q=filters.q, category=filters.category, condition=filters.condition, availability=filters.availability, sort=filters.sort) }}"
+      class="seg-pill {% if filters.type == 'prebook' %}active{% endif %}"
+    >Pre-Order</a>
+  </div>
+
+  <form method="get" action="{{ url_for('index') }}" class="filter-form mt-12">
+    <input type="hidden" name="category" value="{{ filters.category }}">
     <div class="search-row">
       <input
         type="search"
         name="q"
         value="{{ filters.q }}"
-        placeholder="Search car, series, color..."
+        placeholder="Search by car or model name..."
         class="input search-input"
       >
       <button type="submit" class="btn btn-primary">Search</button>
-      {% if filters.q or filters.category != 'All' or filters.condition != 'All' or filters.availability != 'all' or filters.type != 'all' %}
+      {% if is_filtered %}
         <a href="{{ url_for('index') }}" class="btn btn-ghost">Reset</a>
       {% endif %}
     </div>
@@ -56,7 +214,7 @@
         <option value="in_stock" {% if filters.availability == 'in_stock' %}selected{% endif %}>In Stock</option>
       </select>
       <select name="sort" class="input select-sm" aria-label="Sort products">
-        <option value="newest" {% if filters.sort == 'newest' %}selected{% endif %}>Newest</option>
+        <option value="newest" {% if filters.sort == 'newest' %}selected{% endif %}>Sort: Newest</option>
         <option value="price_asc" {% if filters.sort == 'price_asc' %}selected{% endif %}>Price: Low-High</option>
         <option value="price_desc" {% if filters.sort == 'price_desc' %}selected{% endif %}>Price: High-Low</option>
         <option value="qty_desc" {% if filters.sort == 'qty_desc' %}selected{% endif %}>Most Stock</option>
@@ -68,7 +226,8 @@
         href="{{ url_for('index', q=filters.q, category='All', condition=filters.condition, availability=filters.availability, type=filters.type, sort=filters.sort) }}"
         class="chip {% if filters.category == 'All' %}active{% endif %}"
       >All Cars</a>
-      {% for cat in categories %}
+      {% set chip_brands = featured_brands if featured_brands is defined else ('Hot Wheels', 'Mini GT', 'Ghost Player', 'Kinsmart') %}
+      {% for cat in chip_brands %}
         <a
           href="{{ url_for('index', q=filters.q, category=cat, condition=filters.condition, availability=filters.availability, type=filters.type, sort=filters.sort) }}"
           class="chip {% if filters.category == cat %}active{% endif %}"
@@ -78,100 +237,102 @@
   </form>
 </section>
 
-<section class="results-bar">
-  <span>Showing <strong>{{ products|length }}</strong> diecast model{{ '' if products|length == 1 else 's' }}</span>
-</section>
+{% if not is_filtered %}
+  {% set ih_preview = inhand_preview if inhand_preview is defined else products[:10] %}
+  {% set ih_remaining = inhand_remaining if inhand_remaining is defined else ([0, (products|length) - 10]|max) %}
+  <!-- Exact MinimotorsMarket Horizontal Scrollable In-Hand Stock (10 Cars + View All Remaining) -->
+  <section class="shelf-section">
+    <div class="mm-section-head">
+      <div>
+        <h2>In-Hand Stock &#128230;</h2>
+        <p class="muted small">Physically in the garage and ready to ship immediately.</p>
+      </div>
+      <a href="{{ url_for('index', view='all') }}" class="view-all-link">VIEW ALL &rarr;</a>
+    </div>
 
-{% if products %}
-  <section class="product-grid">
-    {% for car in products %}
-      <article class="car-card {% if not car.availability.in_stock %}is-sold-out{% endif %}">
-        <a href="{{ url_for('product_detail', product_id=car.id) }}" target="_blank" rel="noopener" class="car-thumb-link">
-          <div class="car-thumb">
-            <img src="{{ car.image_url or url_for('car_art_svg', product_id=car.id) }}" alt="{{ car.car_name }}" loading="lazy">
-            {% if car.is_prebook %}
-              <span class="prebook-tag">PRE-BOOK</span>
-            {% endif %}
-          </div>
-        </a>
-
-        <div class="car-body">
-          <div class="car-meta-row">
-            <span class="cat-label">{{ car.category }}</span>
-            <span class="avail-badge avail-{{ car.availability.tier }}">
-              {{ car.availability.label }}{% if car.quantity > 0 %} &middot; {{ car.quantity }}{% endif %}
-            </span>
-          </div>
-
-          <h2 class="car-title">
-            <a href="{{ url_for('product_detail', product_id=car.id) }}" target="_blank" rel="noopener">
-              {{ car.car_name }}
-            </a>
-          </h2>
-
-          <div class="car-badges-row">
-            <span class="cond-pill {% if car.condition == 'Sealed' %}cond-pill-sealed{% else %}cond-pill-open{% endif %}">
-              {{ car.condition }}
-            </span>
-            {% if car.scale and car.scale != '1:64' %}
-              <span class="spec-chip">{{ car.scale }}</span>
-            {% else %}
-              <span class="spec-chip">1:64</span>
-            {% endif %}
-            {% if car.packaging_format and car.packaging_format != 'Standard' %}
-              <span class="spec-chip">{{ car.packaging_format }}</span>
-            {% endif %}
-          </div>
-
-          <p class="car-sub">
-            {{ car.series }} &middot; {{ car.year }}
-            {% if car.photo_count or car.video_count %}
-              &middot; {{ car.photo_count }}P{% if car.video_count %}/{{ car.video_count }}V{% endif %}
-            {% endif %}
-          </p>
-
-          {% if car.description %}
-            <p class="car-desc">{{ car.description }}</p>
-          {% endif %}
-
-          {% if car.is_prebook %}
-            <div class="prebook-mini">
-              <span>Adv: <strong>&#8377;{{ "%.0f"|format(car.pricing.payable_unit_price) }}</strong></span>
-              <span class="muted small">Total: &#8377;{{ "%.0f"|format(car.pricing.full_unit_price) }}</span>
-            </div>
-          {% endif %}
-
-          <div class="car-footer">
-            <div class="price-stack">
-              <div class="price-tag">&#8377;{{ "%.2f"|format(car.pricing.payable_unit_price) }}</div>
-            </div>
-            <div class="car-card-actions">
-              <a href="{{ url_for('product_detail', product_id=car.id) }}" target="_blank" rel="noopener" class="btn btn-outline btn-xs" title="Open full description in new tab">
-                View &#8599;
+    {% if ih_preview %}
+      <div class="mm-carousel-outer">
+        <button type="button" class="mm-nav-arrow prev desktop-only" data-scroll-dir="-1" aria-label="Scroll Left">&#8249;</button>
+        <button type="button" class="mm-nav-arrow next desktop-only" data-scroll-dir="1" aria-label="Scroll Right">&#8250;</button>
+        <div class="mm-carousel-scroller h-scroll-strip" role="region" aria-label="In-Hand Stock Horizontal Carousel">
+          <div class="mm-carousel-track">
+            {% for car in ih_preview %}
+              <div class="mm-card-slot">{{ render_car_card(car) }}</div>
+            {% endfor %}
+            <div class="mm-card-slot">
+              <a href="{{ url_for('index', view='all') }}" class="mm-viewall-card">
+                <span class="mm-viewall-circle" aria-hidden="true">&rarr;</span>
+                <strong class="mm-viewall-heading">View All</strong>
+                <span class="mm-viewall-sub">
+                  {% if ih_remaining > 0 %}+{{ ih_remaining }} More Drops{% else %}All {{ products|length }} Drops{% endif %}
+                </span>
               </a>
-              {% if car.availability.in_stock %}
-                <form method="post" action="{{ url_for('cart_add') }}" class="add-cart-form">
-                  <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-                  <input type="hidden" name="product_id" value="{{ car.id }}">
-                  <input type="hidden" name="quantity" value="1">
-                  <button type="submit" class="btn btn-primary btn-sm">
-                    {{ 'Pre-Book' if car.is_prebook else 'Add' }}
-                  </button>
-                </form>
-              {% else %}
-                <button type="button" class="btn btn-disabled btn-sm" disabled>Sold Out</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    {% endif %}
+  </section>
+
+  <!-- Brand-by-Brand Horizontal Scrolling Carousels (Only Hot Wheels, Mini GT, Ghost Player, Kinsmart) -->
+  {% set shelf_list = brand_sections if brand_sections is defined else [] %}
+  {% for sec in shelf_list %}
+    <section class="shelf-section">
+      <div class="mm-section-head">
+        <div>
+          <h2>{{ sec.name }}</h2>
+        </div>
+        <a href="{{ url_for('index', category=sec.name) }}" class="view-all-link">VIEW ALL &rarr;</a>
+      </div>
+
+      {% if sec['items'] %}
+        <div class="mm-carousel-outer">
+          <button type="button" class="mm-nav-arrow prev desktop-only" data-scroll-dir="-1" aria-label="Scroll {{ sec.name }} Left">&#8249;</button>
+          <button type="button" class="mm-nav-arrow next desktop-only" data-scroll-dir="1" aria-label="Scroll {{ sec.name }} Right">&#8250;</button>
+          <div class="mm-carousel-scroller h-scroll-strip" role="region" aria-label="{{ sec.name }} Horizontal Carousel">
+            <div class="mm-carousel-track">
+              {% for car in sec['items'] %}
+                <div class="mm-card-slot">{{ render_car_card(car) }}</div>
+              {% endfor %}
+              {% if sec.total > 10 %}
+                <div class="mm-card-slot">
+                  <a href="{{ url_for('index', category=sec.name) }}" class="mm-viewall-card">
+                    <span class="mm-viewall-circle" aria-hidden="true">&rarr;</span>
+                    <strong class="mm-viewall-heading">View All</strong>
+                    <span class="mm-viewall-sub">+{{ sec.total - 10 }} More Drops</span>
+                  </a>
+                </div>
               {% endif %}
             </div>
           </div>
         </div>
-      </article>
-    {% endfor %}
-  </section>
+      {% else %}
+        <div class="empty-brand-pill">
+          <span class="muted small">New {{ sec.name }} drops arriving soon.</span>
+          <a href="{{ url_for('index', view='all') }}" class="view-all-link">Browse All &rarr;</a>
+        </div>
+      {% endif %}
+    </section>
+  {% endfor %}
+
 {% else %}
-  <div class="empty-state">
-    <h3>No matching Hot Wheels found</h3>
-    <p>Try clearing your search query or switching category/availability filters.</p>
-    <a href="{{ url_for('index') }}" class="btn btn-primary">View All Cars</a>
-  </div>
+  <!-- Filtered / Search / View-All Collection Grid -->
+  <section class="results-bar">
+    <span>Showing <strong>{{ products|length }}</strong> matching model{{ '' if products|length == 1 else 's' }}</span>
+  </section>
+
+  {% if products %}
+    <section class="product-grid">
+      {% for car in products %}
+        {{ render_car_card(car) }}
+      {% endfor %}
+    </section>
+  {% else %}
+    <div class="empty-state">
+      <h3>No matching models found</h3>
+      <p>Try a partial car or model name (e.g., Skyline, BMW, M4) or reset filters.</p>
+      <a href="{{ url_for('index') }}" class="btn btn-primary">View All Cars</a>
+    </div>
+  {% endif %}
 {% endif %}
 {% endblock %}
