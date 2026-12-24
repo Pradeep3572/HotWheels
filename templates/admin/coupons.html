@@ -46,7 +46,7 @@
   <section class="card">
     <h2>All Coupons ({{ coupons|length }})</h2>
     {% if coupons %}
-      <div class="table-wrap mt-12">
+      <div class="table-wrap mt-12 inv-desktop-table">
         <table class="data-table">
           <thead>
             <tr>
@@ -54,14 +54,14 @@
               <th>Discount</th>
               <th>Used / Limit</th>
               <th>Status</th>
-              <th>Action</th>
+              <th>Actions</th>
             </tr>
           </thead>
           <tbody>
             {% for c in coupons %}
               {% set exhausted = c.used_count >= c.max_uses %}
               <tr>
-                <td><code class="upi-code">{{ c.code }}</code></td>
+                <td><code class="coupon-code-pill">{{ c.code }}</code></td>
                 <td>
                   {% if c.discount_type == 'percent' %}
                     <strong>{{ "%.0f"|format(c.discount_value) }}% OFF</strong>
@@ -80,17 +80,64 @@
                   {% endif %}
                 </td>
                 <td>
-                  <form method="post" action="{{ url_for('admin_toggle_coupon', coupon_id=c.id) }}">
-                    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-                    <button type="submit" class="btn btn-outline btn-xs">
-                      {{ 'Disable' if c.is_active else 'Enable' }}
-                    </button>
-                  </form>
+                  <div class="car-card-actions">
+                    <form method="post" action="{{ url_for('admin_toggle_coupon', coupon_id=c.id) }}" class="inline-form">
+                      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                      <button type="submit" class="btn btn-outline btn-xs">
+                        {{ 'Disable' if c.is_active else 'Enable' }}
+                      </button>
+                    </form>
+                    <form method="post" action="{{ url_for('admin_delete_coupon', coupon_id=c.id) }}" class="inline-form">
+                      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                      <button type="submit" class="btn btn-danger-ghost btn-xs">Delete</button>
+                    </form>
+                  </div>
                 </td>
               </tr>
             {% endfor %}
           </tbody>
         </table>
+      </div>
+
+      <!-- Mobile-Friendly Coupon Cards -->
+      <div class="inv-mobile-cards mt-12">
+        {% for c in coupons %}
+          {% set exhausted = c.used_count >= c.max_uses %}
+          <article class="inv-card coupon-mobile-card">
+            <div class="coupon-mobile-top">
+              <code class="coupon-code-pill">{{ c.code }}</code>
+              {% if exhausted %}
+                <span class="avail-badge avail-low">Expired</span>
+              {% elif c.is_active %}
+                <span class="avail-badge avail-high">Active ({{ c.max_uses - c.used_count }} left)</span>
+              {% else %}
+                <span class="avail-badge avail-out">Inactive</span>
+              {% endif %}
+            </div>
+            <div class="inv-card-meta">
+              <strong>
+                {% if c.discount_type == 'percent' %}
+                  {{ "%.0f"|format(c.discount_value) }}% OFF
+                {% else %}
+                  &#8377;{{ "%.2f"|format(c.discount_value) }} OFF
+                {% endif %}
+              </strong>
+              <span class="muted small">Used {{ c.used_count }} / {{ c.max_uses }}</span>
+            </div>
+            <div class="inv-card-actions-grid">
+              <form method="post" action="{{ url_for('admin_toggle_coupon', coupon_id=c.id) }}">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-outline btn-xs btn-block">
+                  {{ 'Disable' if c.is_active else 'Enable' }}
+                </button>
+              </form>
+              <form method="post" action="{{ url_for('admin_delete_coupon', coupon_id=c.id) }}">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-danger-ghost btn-xs btn-block">Delete</button>
+              </form>
+            </div>
+          </article>
+        {% endfor %}
       </div>
     {% else %}
       <div class="empty-state mt-12">

@@ -4,7 +4,7 @@
 {% block content %}
 {% include "admin/_admin_nav.html" %}
 
-<div class="auth-shell" style="max-width: 620px; margin-top: 8px;">
+<div class="admin-top-grid" style="margin-top: 8px;">
   <section class="card">
     <h2>Payment (UPI) &amp; Resend Email Setup</h2>
     <p class="muted small mb-12">
@@ -75,6 +75,43 @@
         <input type="email" name="test_recipient" value="{{ admin_gmail }}" placeholder="Test recipient email" class="input input-xs-wide" style="flex:1;">
         <button type="submit" class="btn btn-outline btn-sm">Send Test Email</button>
       </div>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Storefront Theme &amp; Typography</h2>
+    <p class="muted small mb-12">
+      Set the default color theme and font across Mini Motors Market (6 curated themes &amp; 6 fonts). Registered buyers can also customize their own look from their Profile page.
+    </p>
+    <form method="post" action="{{ url_for('admin_update_appearance') }}" class="stack-form">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <div class="field">
+        <label for="site_theme">Default Website Theme</label>
+        <select id="site_theme" name="site_theme" class="input">
+          {% set cur_theme = settings.get('site_theme', 'red_white') %}
+          {% for tkey, tinfo in store_themes.items() %}
+            <option value="{{ tkey }}" {% if cur_theme == tkey %}selected{% endif %}>{{ tinfo.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="site_font">Default Website Font</label>
+        <select id="site_font" name="site_font" class="input">
+          {% set cur_font = settings.get('site_font', 'inter') %}
+          {% for fkey, finfo in store_fonts.items() %}
+            <option value="{{ fkey }}" {% if cur_font == fkey %}selected{% endif %}>{{ finfo.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="theme-swatch-grid">
+        {% for tkey, tinfo in store_themes.items() %}
+          <span class="theme-swatch-pill">
+            <span class="theme-dot" style="background: {{ tinfo.accent }};"></span>
+            {{ tinfo.name }}
+          </span>
+        {% endfor %}
+      </div>
+      <button type="submit" class="btn btn-primary btn-block mt-12">Save Store Theme &amp; Font</button>
     </form>
   </section>
 </div>

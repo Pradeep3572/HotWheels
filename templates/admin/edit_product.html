@@ -19,6 +19,7 @@
       data-price="{{ '%.2f'|format(product.price) }}"
       data-cost-price="{{ '%.2f'|format(product.cost_price) if product.cost_price else '' }}"
       data-quantity="{{ product.quantity }}"
+      data-max-per-user="{{ product.max_per_user or 0 }}"
       data-eta="{{ product.eta or '' }}"
       data-po-deadline="{{ product.po_deadline or '' }}"
     >
@@ -134,7 +135,7 @@
         </div>
       </div>
 
-      <div class="form-grid">
+      <div class="form-grid-3">
         <div class="field">
           <label class="field-cap" for="model_number">MODEL NUMBER</label>
           <input id="model_number" type="text" name="model_number" value="{{ product.model_number or '' }}" placeholder="e.g., MGT00123" class="input input-dark">
@@ -142,6 +143,10 @@
         <div class="field">
           <label class="field-cap" for="quantity">STOCK COUNT *</label>
           <input id="quantity" type="number" min="0" name="quantity" value="{{ product.quantity }}" required class="input input-dark">
+        </div>
+        <div class="field">
+          <label class="field-cap" for="max_per_user">MAX PER CUSTOMER</label>
+          <input id="max_per_user" type="number" min="0" name="max_per_user" value="{{ product.max_per_user or 0 }}" placeholder="0 = Unlimited" class="input input-dark">
         </div>
       </div>
 

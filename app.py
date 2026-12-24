@@ -4,6 +4,7 @@ import secrets
 import sqlite3
 import string
 import uuid
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 from urllib.parse import quote
 
@@ -36,6 +37,8 @@ from db import (
     MAX_PRODUCT_VIDEOS,
     ORDER_STATUSES,
     PACKAGING_FORMATS,
+    STORE_FONTS,
+    STORE_THEMES,
     get_availability,
     get_connection,
     get_settings,
@@ -175,16 +178,36 @@ def create_app(test_config: dict | None = None) -> Flask:
             return True
         if role == "buyer" and session.get("user_id"):
             row = db.execute(
-                "SELECT is_vip FROM users WHERE id = ?", (session["user_id"],)
+                "SELECT is_vip, is_deleted FROM users WHERE id = ?", (session["user_id"],)
             ).fetchone()
-            return bool(row and row["is_vip"])
+            return bool(row and not row["is_deleted"] and row["is_vip"])
         return False
+
+    def remaining_customer_limit(db: sqlite3.Connection, prod: sqlite3.Row | dict, user_id: int | None) -> int | None:
+        """Return max units this customer may purchase now (None if unlimited)."""
+        cap = int((prod["max_per_user"] if "max_per_user" in prod.keys() else 0) or 0)
+        if cap <= 0:
+            return None
+        prior_qty = 0
+        if user_id:
+            row = db.execute(
+                """
+                SELECT COALESCE(SUM(oi.quantity), 0) AS qty
+                FROM order_items oi
+                JOIN orders o ON o.id = oi.order_id
+                WHERE o.user_id = ? AND oi.product_id = ? AND o.status NOT IN ('Rejected', 'Cancelled')
+                """,
+                (user_id, prod["id"]),
+            ).fetchone()
+            prior_qty = int(row["qty"] or 0) if row else 0
+        return max(0, cap - prior_qty)
 
     def build_cart_details(db: sqlite3.Connection) -> tuple[list[dict], float, bool]:
         cart = get_cart_dict()
         if not cart:
             return [], 0.0, False
         vip_ok = is_current_vip(db)
+        user_id = session.get("user_id") if session.get("role") == "buyer" else None
         ids = [int(pid) for pid in cart.keys()]
         placeholders = ",".join("?" for _ in ids)
         rows = db.execute(
@@ -205,7 +228,9 @@ def create_app(test_config: dict | None = None) -> Flask:
                 continue
             cleaned_cart[pid_str] = req_qty
             avail = get_availability(prod["quantity"])
-            stock_ok = prod["quantity"] >= req_qty and prod["quantity"] > 0
+            rem_limit = remaining_customer_limit(db, prod, user_id)
+            effective_max = prod["quantity"] if rem_limit is None else min(prod["quantity"], rem_limit)
+            stock_ok = prod["quantity"] >= req_qty and prod["quantity"] > 0 and req_qty <= effective_max
             if not stock_ok:
                 has_stock_issue = True
 
@@ -219,6 +244,8 @@ def create_app(test_config: dict | None = None) -> Flask:
                     "product": dict(prod),
                     "availability": avail,
                     "requested_qty": req_qty,
+                    "effective_max": effective_max,
+                    "max_per_user": int((prod["max_per_user"] if "max_per_user" in prod.keys() else 0) or 0),
                     "unit_payable": pricing["payable_unit_price"],
                     "full_unit_price": pricing["full_unit_price"],
                     "is_prebook": pricing["is_prebook"],
@@ -347,6 +374,36 @@ def create_app(test_config: dict | None = None) -> Flask:
         cart = get_cart_dict()
         db = get_db()
         settings = get_settings(db)
+        user_row = None
+        if session.get("role") == "buyer" and session.get("user_id"):
+            user_row = db.execute(
+                "SELECT id, name, email, phone, whatsapp, address, theme_key, font_key, "
+                "deletion_status, deletion_requested_at, is_vip, is_deleted FROM users WHERE id = ?",
+                (session["user_id"],),
+            ).fetchone()
+            if not user_row or user_row["is_deleted"]:
+                for k in ("role", "user_id", "user_name", "user_email"):
+                    session.pop(k, None)
+                user_row = None
+            else:
+                session["user_name"] = user_row["name"]
+                session["user_email"] = user_row["email"]
+
+        raw_theme = (
+            (user_row["theme_key"] if user_row and user_row["theme_key"] in STORE_THEMES else "")
+            or settings.get("site_theme", "red_white")
+        ).strip()
+        active_theme_key = raw_theme if raw_theme in STORE_THEMES else "red_white"
+        raw_font = (
+            (user_row["font_key"] if user_row and user_row["font_key"] in STORE_FONTS else "")
+            or settings.get("site_font", "inter")
+        ).strip()
+        active_font_key = raw_font if raw_font in STORE_FONTS else "inter"
+
+        disp_name = (user_row["name"] if user_row else (session.get("user_name") or "")).strip()
+        first_name = (disp_name.split()[0] if disp_name else "")
+        initial = first_name[:1].upper() if first_name else (session.get("user_email") or "U")[:1].upper()
+
         raw_wa = (settings.get("whatsapp_number") or "+91 81973 70851").strip()
         wa_digits = re.sub(r"\D", "", raw_wa)
         if len(wa_digits) == 10:
@@ -380,8 +437,17 @@ def create_app(test_config: dict | None = None) -> Flask:
             "current_role": session.get("role"),
             "current_user_name": session.get("user_name"),
             "current_user_email": session.get("user_email"),
+            "current_user_first_name": first_name,
+            "current_user_initial": initial,
+            "current_user_profile": dict(user_row) if user_row else None,
             "current_admin_name": session.get("admin_name"),
             "store_settings": settings,
+            "active_theme_key": active_theme_key,
+            "active_theme": STORE_THEMES[active_theme_key],
+            "active_font_key": active_font_key,
+            "active_font": STORE_FONTS[active_font_key],
+            "store_themes": STORE_THEMES,
+            "store_fonts": STORE_FONTS,
             "whatsapp_display": raw_wa,
             "whatsapp_href": whatsapp_href,
             "instagram_url": instagram_url,
@@ -404,16 +470,22 @@ def create_app(test_config: dict | None = None) -> Flask:
         listing_type = request.args.get("type", "all").strip().lower()
         sort = request.args.get("sort", "newest").strip()
         view_mode = request.args.get("view", "").strip().lower()
+        try:
+            page = max(1, int(request.args.get("page", "1") or "1"))
+        except ValueError:
+            page = 1
 
+        is_brands_view = (view_mode == "brands")
         is_filtered = bool(
             q
             or (category and category != "All")
             or condition in CAR_CONDITIONS
             or listing_type != "all"
             or availability_filter != "all"
-            or view_mode == "all"
+            or view_mode in ("all", "brands")
             or sort != "newest"
         )
+        hide_nav_search = bool(is_filtered and not is_brands_view)
 
         query = "SELECT * FROM products WHERE is_active = 1"
         if not vip_access:
@@ -461,6 +533,7 @@ def create_app(test_config: dict | None = None) -> Flask:
 
         order_map = {
             "newest": "CASE WHEN quantity > 0 THEN 0 ELSE 1 END, id DESC",
+            "oldest": "CASE WHEN quantity > 0 THEN 0 ELSE 1 END, id ASC",
             "price_asc": "price ASC, id DESC",
             "price_desc": "price DESC, id DESC",
             "qty_desc": "quantity DESC, id DESC",
@@ -496,7 +569,29 @@ def create_app(test_config: dict | None = None) -> Flask:
         inhand_preview = []
         inhand_remaining = 0
         brand_sections = []
-        if not is_filtered:
+        brand_directory = []
+        total_count = len(products)
+        per_page = 10
+        total_pages = 1
+        show_start = 1 if total_count else 0
+        show_end = total_count
+
+        if is_brands_view:
+            cnt_sql = (
+                "SELECT category, COUNT(*) AS cnt, MAX(image_url) AS sample_img "
+                "FROM products WHERE is_active = 1"
+            )
+            if not vip_access:
+                cnt_sql += " AND is_vip = 0"
+            cnt_sql += " GROUP BY category"
+            cnt_rows = db.execute(cnt_sql).fetchall()
+            counts_by_cat = {r["category"]: (int(r["cnt"] or 0), r["sample_img"] or "") for r in cnt_rows}
+            for bname in FEATURED_BRANDS:
+                bcnt, bimg = counts_by_cat.get(bname, (0, ""))
+                brand_directory.append({"name": bname, "count": bcnt, "sample_img": bimg})
+            products = []
+            total_count = len(brand_directory)
+        elif not is_filtered:
             inhand_preview = products[:10]
             inhand_remaining = max(0, len(products) - len(inhand_preview))
             by_cat: dict[str, list[dict]] = {}
@@ -512,25 +607,33 @@ def create_app(test_config: dict | None = None) -> Flask:
                         "total": len(items_for_brand),
                     }
                 )
+        else:
+            total_pages = max(1, (total_count + per_page - 1) // per_page)
+            page = max(1, min(page, total_pages))
+            start_idx = (page - 1) * per_page
+            products = products[start_idx : start_idx + per_page]
+            show_start = start_idx + 1 if total_count else 0
+            show_end = start_idx + len(products)
 
         hero_slides = []
-        seen_urls = set()
-        for p in products:
-            url = (p.get("image_url") or "").strip()
-            if p.get("quantity", 0) > 0 and url and not url.endswith(".svg") and url not in seen_urls:
-                seen_urls.add(url)
-                hero_slides.append({"url": url, "alt": p["car_name"]})
-        for idx_h, alt_h in (
-            (1, "Mini Motors Market Garage"),
-            (2, "Skyline Turbo Silhouette"),
-            (3, "Mini GT Roxy #80"),
-            (4, "Land Rover Defender 110"),
-            (5, "Ghost Player BMW M3 GTR"),
-        ):
-            static_u = url_for("static", filename=f"images/hero/hero_{idx_h}.jpg")
-            if static_u not in seen_urls:
-                seen_urls.add(static_u)
-                hero_slides.append({"url": static_u, "alt": alt_h})
+        if not is_filtered:
+            seen_urls = set()
+            for p in products:
+                url = (p.get("image_url") or "").strip()
+                if p.get("quantity", 0) > 0 and url and not url.endswith(".svg") and url not in seen_urls:
+                    seen_urls.add(url)
+                    hero_slides.append({"url": url, "alt": p["car_name"]})
+            for idx_h, alt_h in (
+                (1, "Mini Motors Market Garage"),
+                (2, "Skyline Turbo Silhouette"),
+                (3, "Mini GT Roxy #80"),
+                (4, "Land Rover Defender 110"),
+                (5, "Ghost Player BMW M3 GTR"),
+            ):
+                static_u = url_for("static", filename=f"images/hero/hero_{idx_h}.jpg")
+                if static_u not in seen_urls:
+                    seen_urls.add(static_u)
+                    hero_slides.append({"url": static_u, "alt": alt_h})
 
         return render_template(
             "index.html",
@@ -539,8 +642,16 @@ def create_app(test_config: dict | None = None) -> Flask:
             inhand_preview=inhand_preview,
             inhand_remaining=inhand_remaining,
             brand_sections=brand_sections,
+            brand_directory=brand_directory,
             featured_brands=FEATURED_BRANDS,
             is_filtered=is_filtered,
+            is_brands_view=is_brands_view,
+            hide_nav_search=hide_nav_search,
+            total_count=total_count,
+            page=page,
+            total_pages=total_pages,
+            show_start=show_start,
+            show_end=show_end,
             categories=categories,
             conditions=CAR_CONDITIONS,
             filters={
@@ -569,6 +680,13 @@ def create_app(test_config: dict | None = None) -> Flask:
         product = dict(row)
         product["availability"] = get_availability(row["quantity"])
         product["pricing"] = compute_product_pricing(row)
+        user_id = session.get("user_id") if session.get("role") == "buyer" else None
+        rem_limit = remaining_customer_limit(db, row, user_id)
+        product["max_per_user"] = int((row["max_per_user"] if "max_per_user" in row.keys() else 0) or 0)
+        product["remaining_limit"] = rem_limit
+        product["effective_max"] = (
+            row["quantity"] if rem_limit is None else min(row["quantity"], rem_limit)
+        )
         images, videos = fetch_product_media(db, product_id)
         if not images:
             fallback = product["image_url"] or url_for("car_art_svg", product_id=product_id)
@@ -646,13 +764,28 @@ def create_app(test_config: dict | None = None) -> Flask:
         cart = get_cart_dict()
         key = str(product_id)
         current_qty = cart.get(key, 0)
-        new_qty = min(prod["quantity"], current_qty + qty_to_add)
+        user_id = session.get("user_id") if session.get("role") == "buyer" else None
+        rem_limit = remaining_customer_limit(db, prod, user_id)
+        effective_max = prod["quantity"] if rem_limit is None else min(prod["quantity"], rem_limit)
+        cap_val = int((prod["max_per_user"] if "max_per_user" in prod.keys() else 0) or 0)
+
+        if effective_max <= 0:
+            msg = f"Purchase limit reached: maximum {cap_val} unit(s) of {prod['car_name']} per customer."
+            if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+                return jsonify({"ok": False, "message": msg}), 400
+            flash(msg, "warning")
+            return redirect(request.referrer or url_for("index"))
+
+        new_qty = min(effective_max, current_qty + qty_to_add)
         cart[key] = new_qty
         save_cart_dict(cart)
         session["checkout_idempotency_key"] = str(uuid.uuid4())
 
         if new_qty < current_qty + qty_to_add:
-            msg = f"Added maximum available stock ({prod['quantity']}) of {prod['car_name']} to cart."
+            if cap_val > 0 and (rem_limit is not None and rem_limit <= prod["quantity"]):
+                msg = f"Limit applied: maximum {cap_val} unit(s) of {prod['car_name']} allowed per customer."
+            else:
+                msg = f"Added maximum available stock ({prod['quantity']}) of {prod['car_name']} to cart."
         else:
             msg = f"Added {prod['car_name']} to cart."
 
@@ -699,9 +832,24 @@ def create_app(test_config: dict | None = None) -> Flask:
             flash("Item is no longer in stock and was removed.", "warning")
             return redirect(url_for("cart_view"))
 
-        if qty > prod["quantity"]:
-            qty = prod["quantity"]
-            flash(f"Adjusted {prod['car_name']} to max available stock ({qty}).", "warning")
+        user_id = session.get("user_id") if session.get("role") == "buyer" else None
+        rem_limit = remaining_customer_limit(db, prod, user_id)
+        effective_max = prod["quantity"] if rem_limit is None else min(prod["quantity"], rem_limit)
+        cap_val = int((prod["max_per_user"] if "max_per_user" in prod.keys() else 0) or 0)
+
+        if effective_max <= 0:
+            cart.pop(key, None)
+            save_cart_dict(cart)
+            session["checkout_idempotency_key"] = str(uuid.uuid4())
+            flash(f"Purchase limit reached: maximum {cap_val} unit(s) of {prod['car_name']} per customer.", "warning")
+            return redirect(url_for("cart_view"))
+
+        if qty > effective_max:
+            qty = effective_max
+            if cap_val > 0 and (rem_limit is not None and rem_limit <= prod["quantity"]):
+                flash(f"Limit applied: maximum {cap_val} unit(s) of {prod['car_name']} allowed per customer.", "warning")
+            else:
+                flash(f"Adjusted {prod['car_name']} to max available stock ({qty}).", "warning")
         else:
             flash(f"Updated {prod['car_name']} quantity to {qty}.", "success")
 
@@ -822,7 +970,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             session["user_email"] = email
             flash(f"Registered & signed in as {email}!", "success")
         else:
-            user = db.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+            user = db.execute("SELECT * FROM users WHERE email = ? AND is_deleted = 0", (email,)).fetchone()
             if not user:
                 flash(
                     "No buyer account found for that Gmail yet. Please create an account below.",
@@ -861,6 +1009,96 @@ def create_app(test_config: dict | None = None) -> Flask:
             session.pop(key, None)
         flash("You have been logged out.", "info")
         return redirect(url_for("index"))
+
+    # ------------------------------------------------------------------
+    # Registered Buyer Profile, Theme/Font Settings & Account Deletion
+    # ------------------------------------------------------------------
+    @app.route("/profile", methods=["GET", "POST"])
+    @buyer_required
+    def user_profile():
+        db = get_db()
+        user_id = session["user_id"]
+        user = db.execute(
+            "SELECT * FROM users WHERE id = ? AND is_deleted = 0", (user_id,)
+        ).fetchone()
+        if not user:
+            for key in ("role", "user_id", "user_name", "user_email"):
+                session.pop(key, None)
+            flash("Account not found.", "warning")
+            return redirect(url_for("login"))
+
+        if request.method == "POST":
+            name = request.form.get("name", "").strip()
+            phone = request.form.get("phone", "").strip()
+            whatsapp = request.form.get("whatsapp", "").strip()
+            address = request.form.get("address", "").strip()
+            theme_key = request.form.get("theme_key", "").strip()
+            font_key = request.form.get("font_key", "").strip()
+
+            if len(name) < 2:
+                flash("Full name must be at least 2 characters.", "danger")
+                return redirect(url_for("user_profile"))
+            if theme_key and theme_key not in STORE_THEMES:
+                theme_key = ""
+            if font_key and font_key not in STORE_FONTS:
+                font_key = ""
+
+            db.execute(
+                """
+                UPDATE users
+                SET name = ?, phone = ?, whatsapp = ?, address = ?, theme_key = ?, font_key = ?
+                WHERE id = ?
+                """,
+                (name, phone, whatsapp, address, theme_key, font_key, user_id),
+            )
+            session["user_name"] = name
+            flash("Saved your profile details and theme preferences!", "success")
+            return redirect(url_for("user_profile"))
+
+        return render_template("profile.html", user=dict(user))
+
+    @app.route("/profile/request-delete", methods=["POST"])
+    @buyer_required
+    def request_account_deletion():
+        db = get_db()
+        user_id = session["user_id"]
+        user = db.execute(
+            "SELECT * FROM users WHERE id = ? AND is_deleted = 0", (user_id,)
+        ).fetchone()
+        if not user:
+            abort(404)
+
+        reason = request.form.get("deletion_reason", "").strip()
+        now = utc_now_iso()
+        db.execute(
+            """
+            UPDATE users
+            SET deletion_status = 'Pending', deletion_reason = ?, deletion_requested_at = ?
+            WHERE id = ?
+            """,
+            (reason, now, user_id),
+        )
+        settings = get_settings(db)
+        admin_email = settings.get("admin_notify_email") or DEFAULT_ADMIN_GMAIL
+        send_and_log_email(
+            db,
+            recipient=admin_email,
+            subject=f"[Mini Motors Market] Account Deletion Request — {user['name']}",
+            body=(
+                f"Buyer account deletion requested:\n"
+                f"Name: {user['name']}\n"
+                f"Gmail: {user['email']}\n"
+                f"Requested At: {now}\n"
+                f"Reason: {reason or 'Not specified'}\n\n"
+                f"Review and approve deletion in Admin -> Users."
+            ),
+        )
+        flash(
+            "Your account deletion request has been sent to Admin. "
+            "Your account will be deleted in 4-5 business days once approved.",
+            "warning",
+        )
+        return redirect(url_for("user_profile"))
 
     # ------------------------------------------------------------------
     # Checkout, Coupons & Idempotent Order Submission
@@ -957,6 +1195,14 @@ def create_app(test_config: dict | None = None) -> Flask:
                 f"&am={final_total:.2f}&cu=INR&tn={quote('HotWheels Order')}"
             )
             qr_svg = generate_qr_svg(upi_uri)
+            u_prof = db.execute(
+                "SELECT name, phone, whatsapp, address FROM users WHERE id = ?", (user_id,)
+            ).fetchone()
+            prefill = {
+                "shipping_name": (u_prof["name"] if u_prof and u_prof["name"] else session.get("user_name", "")),
+                "shipping_phone": (u_prof["phone"] or u_prof["whatsapp"] or "") if u_prof else "",
+                "shipping_address": (u_prof["address"] or "") if u_prof else "",
+            }
             return render_template(
                 "checkout.html",
                 items=items,
@@ -969,6 +1215,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                 upi_uri=upi_uri,
                 qr_svg=qr_svg,
                 idempotency_key=idem_key,
+                form_data=prefill,
             )
 
         submitted_idem = request.form.get("idempotency_key", "").strip()
@@ -1121,6 +1368,12 @@ def create_app(test_config: dict | None = None) -> Flask:
                 if not fresh_prod or fresh_prod["quantity"] < req_qty:
                     raise ValueError(
                         f"Insufficient stock for {entry['product']['car_name']}. Please update your cart."
+                    )
+                rem_limit = remaining_customer_limit(db, fresh_prod, user_id)
+                if rem_limit is not None and req_qty > rem_limit:
+                    cap_val = int(fresh_prod["max_per_user"] or 0)
+                    raise ValueError(
+                        f"Purchase limit reached for {fresh_prod['car_name']}: max {cap_val} unit(s) per customer (you can buy {rem_limit} more)."
                     )
                 cur = db.execute(
                     """
@@ -1610,7 +1863,10 @@ def create_app(test_config: dict | None = None) -> Flask:
         total_units = sum(int(p["quantity"]) for p in prods)
         low_or_out = sum(1 for p in prods if int(p["quantity"]) <= 3)
         prebook_cnt = sum(1 for p in prods if int(p["is_prebook"]) == 1)
-        total_users = db.execute("SELECT COUNT(*) AS c FROM users").fetchone()["c"]
+        total_users = db.execute("SELECT COUNT(*) AS c FROM users WHERE is_deleted = 0").fetchone()["c"]
+        pending_deletions = db.execute(
+            "SELECT COUNT(*) AS c FROM users WHERE is_deleted = 0 AND deletion_status = 'Pending'"
+        ).fetchone()["c"]
         orders = db.execute(
             "SELECT id, status, discount_amount, total_amount, balance_paid, balance_status FROM orders"
         ).fetchall()
@@ -1654,6 +1910,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             "low_or_out": low_or_out,
             "prebook_count": prebook_cnt,
             "total_users": total_users,
+            "pending_deletions": pending_deletions,
             "total_orders": len(orders),
             "pending_orders": pending_orders,
             "active_coupons": active_coupons,
@@ -1799,20 +2056,77 @@ def create_app(test_config: dict | None = None) -> Flask:
         )
         return redirect(url_for("admin_coupons"))
 
+    @app.route("/admin/coupons/<int:coupon_id>/delete", methods=["POST"])
+    @admin_required
+    def admin_delete_coupon(coupon_id: int):
+        db = get_db()
+        row = db.execute("SELECT id, code FROM coupons WHERE id = ?", (coupon_id,)).fetchone()
+        if not row:
+            abort(404)
+        db.execute("DELETE FROM coupons WHERE id = ?", (coupon_id,))
+        flash(f"Deleted coupon {row['code']}.", "warning")
+        return redirect(url_for("admin_coupons"))
+
     @app.route("/admin/transactions")
     @admin_required
     def admin_transactions():
         db = get_db()
         status_filter = request.args.get("status", "All").strip()
+        q = request.args.get("q", "").strip()
+        days_filter = request.args.get("days", "all").strip().lower()
+        if days_filter not in ("all", "1", "7", "30", "90"):
+            days_filter = "all"
+
         query = """
             SELECT o.*, u.name AS buyer_name, u.email AS buyer_email
             FROM orders o
             JOIN users u ON u.id = o.user_id
+            WHERE 1 = 1
         """
         params: list = []
         if status_filter and status_filter != "All":
-            query += " WHERE o.status = ?"
+            query += " AND o.status = ?"
             params.append(status_filter)
+
+        if days_filter in ("1", "7", "30", "90"):
+            cutoff = (datetime.now(timezone.utc) - timedelta(days=int(days_filter))).strftime(
+                "%Y-%m-%d %H:%M:%S UTC"
+            )
+            query += " AND o.created_at >= ?"
+            params.append(cutoff)
+
+        if q:
+            like_q = f"%{q.lower()}%"
+            raw_pid = q.lstrip("#").strip()
+            if raw_pid.isdigit():
+                query += """
+                    AND (
+                        LOWER(u.name) LIKE ?
+                        OR LOWER(o.shipping_name) LIKE ?
+                        OR LOWER(u.email) LIKE ?
+                        OR LOWER(o.order_code) LIKE ?
+                        OR EXISTS (
+                            SELECT 1 FROM order_items oi
+                            WHERE oi.order_id = o.id AND (oi.product_id = ? OR LOWER(oi.car_name) LIKE ?)
+                        )
+                    )
+                """
+                params.extend([like_q, like_q, like_q, like_q, int(raw_pid), like_q])
+            else:
+                query += """
+                    AND (
+                        LOWER(u.name) LIKE ?
+                        OR LOWER(o.shipping_name) LIKE ?
+                        OR LOWER(u.email) LIKE ?
+                        OR LOWER(o.order_code) LIKE ?
+                        OR EXISTS (
+                            SELECT 1 FROM order_items oi
+                            WHERE oi.order_id = o.id AND LOWER(oi.car_name) LIKE ?
+                        )
+                    )
+                """
+                params.extend([like_q, like_q, like_q, like_q, like_q])
+
         query += " ORDER BY o.id DESC"
 
         orders = [_enrich_order_for_view(db, row) for row in db.execute(query, params).fetchall()]
@@ -1823,6 +2137,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             orders=orders,
             order_statuses=ORDER_STATUSES,
             status_filter=status_filter,
+            filters={"q": q, "status": status_filter, "days": days_filter},
         )
 
     @app.route("/admin/prebookings")
@@ -2082,28 +2397,68 @@ def create_app(test_config: dict | None = None) -> Flask:
     @admin_required
     def admin_users():
         db = get_db()
-        users = [
-            dict(r)
-            for r in db.execute(
-                """
-                SELECT u.id, u.name, u.email, u.is_vip, u.created_at,
-                       COUNT(o.id) AS order_count,
-                       COALESCE(SUM(
-                           CASE WHEN o.status NOT IN ('Cancelled', 'Rejected')
-                           THEN o.total_amount + (CASE WHEN o.balance_status != 'Rejected' THEN COALESCE(o.balance_paid, 0) ELSE 0 END)
-                           ELSE 0 END
-                       ), 0) AS total_spent
-                FROM users u
-                LEFT JOIN orders o ON o.user_id = u.id
-                GROUP BY u.id
-                ORDER BY u.id DESC
-                """
-            ).fetchall()
-        ]
+        q = request.args.get("q", "").strip()
+        sort = request.args.get("sort", "spent_desc").strip().lower()
+        if sort not in ("spent_desc", "orders_desc", "newest"):
+            sort = "spent_desc"
+
+        sql = """
+            SELECT u.id, u.name, u.email, u.phone, u.whatsapp, u.address,
+                   u.is_vip, u.deletion_status, u.deletion_reason, u.deletion_requested_at, u.created_at,
+                   COUNT(o.id) AS order_count,
+                   COALESCE(SUM(
+                       CASE WHEN o.status NOT IN ('Cancelled', 'Rejected')
+                       THEN o.total_amount + (CASE WHEN o.balance_status != 'Rejected' THEN COALESCE(o.balance_paid, 0) ELSE 0 END)
+                       ELSE 0 END
+                   ), 0) AS total_spent
+            FROM users u
+            LEFT JOIN orders o ON o.user_id = u.id
+            WHERE u.is_deleted = 0
+        """
+        params: list = []
+        if q:
+            like_q = f"%{q.lower()}%"
+            sql += " AND (LOWER(u.email) LIKE ? OR LOWER(u.canonical_email) LIKE ? OR LOWER(u.name) LIKE ?)"
+            params.extend([like_q, like_q, like_q])
+
+        order_clause_map = {
+            "spent_desc": "total_spent DESC, order_count DESC, u.id DESC",
+            "orders_desc": "order_count DESC, total_spent DESC, u.id DESC",
+            "newest": "u.id DESC",
+        }
+        sql += f" GROUP BY u.id ORDER BY {order_clause_map[sort]}"
+
+        users = [dict(r) for r in db.execute(sql, params).fetchall()]
+        pending_deletions = [u for u in users if u.get("deletion_status") == "Pending"]
         return render_template(
             "admin/users.html",
             stats=_admin_stats(db),
             users=users,
+            pending_deletions=pending_deletions,
+            filters={"q": q, "sort": sort},
+        )
+
+    @app.route("/admin/settings")
+    @admin_required
+    def admin_settings():
+        db = get_db()
+        settings = get_settings(db)
+        pending_deletions = [
+            dict(r)
+            for r in db.execute(
+                """
+                SELECT id, name, email, phone, whatsapp, deletion_status, deletion_reason, deletion_requested_at
+                FROM users
+                WHERE is_deleted = 0 AND deletion_status = 'Pending'
+                ORDER BY id DESC
+                """
+            ).fetchall()
+        ]
+        return render_template(
+            "admin/settings.html",
+            stats=_admin_stats(db),
+            settings=settings,
+            pending_deletions=pending_deletions,
         )
 
     @app.route("/admin/users/<int:user_id>/toggle-vip", methods=["POST"])
@@ -2111,7 +2466,7 @@ def create_app(test_config: dict | None = None) -> Flask:
     def admin_toggle_user_vip(user_id: int):
         db = get_db()
         user = db.execute(
-            "SELECT id, name, email, is_vip FROM users WHERE id = ?", (user_id,)
+            "SELECT id, name, email, is_vip FROM users WHERE id = ? AND is_deleted = 0", (user_id,)
         ).fetchone()
         if not user:
             abort(404)
@@ -2123,20 +2478,125 @@ def create_app(test_config: dict | None = None) -> Flask:
             flash(f"Removed VIP access for {user['name']}.", "info")
         return redirect(url_for("admin_users"))
 
+    @app.route("/admin/users/<int:user_id>/approve-delete", methods=["POST"])
+    @admin_required
+    def admin_approve_user_delete(user_id: int):
+        db = get_db()
+        user = db.execute(
+            "SELECT id, name, email FROM users WHERE id = ? AND is_deleted = 0", (user_id,)
+        ).fetchone()
+        if not user:
+            abort(404)
+
+        orig_name = user["name"]
+        orig_email = user["email"]
+        order_cnt_row = db.execute(
+            "SELECT COUNT(*) AS cnt FROM orders WHERE user_id = ?", (user_id,)
+        ).fetchone()
+        has_orders = bool(order_cnt_row and order_cnt_row["cnt"] > 0)
+
+        send_and_log_email(
+            db,
+            recipient=orig_email,
+            subject="[Mini Motors Market] Account Deletion Approved",
+            body=(
+                f"Hi {orig_name},\n\n"
+                "Your Mini Motors Market account deletion request has been approved by Admin. "
+                "Your account data is scheduled for removal and is completed within 4-5 business days.\n\n"
+                "Thank you for collecting with Mini Motors Market."
+            ),
+        )
+
+        if has_orders:
+            db.execute(
+                """
+                UPDATE users
+                SET name = 'Deleted User',
+                    email = ?,
+                    canonical_email = '',
+                    password_hash = '',
+                    phone = '',
+                    whatsapp = '',
+                    address = '',
+                    theme_key = '',
+                    font_key = '',
+                    is_vip = 0,
+                    is_deleted = 1,
+                    deletion_status = 'Approved'
+                WHERE id = ?
+                """,
+                (f"deleted_{user_id}_{uuid.uuid4().hex[:6]}@deleted.local", user_id),
+            )
+        else:
+            db.execute("DELETE FROM users WHERE id = ?", (user_id,))
+
+        flash(f"Approved deletion for {orig_name} ({orig_email}).", "success")
+        next_target = request.form.get("next", "").strip()
+        if next_target and is_safe_next_url(next_target):
+            return redirect(next_target)
+        return redirect(url_for("admin_users"))
+
+    @app.route("/admin/users/<int:user_id>/reject-delete", methods=["POST"])
+    @admin_required
+    def admin_reject_user_delete(user_id: int):
+        db = get_db()
+        user = db.execute(
+            "SELECT id, name FROM users WHERE id = ? AND is_deleted = 0", (user_id,)
+        ).fetchone()
+        if not user:
+            abort(404)
+        db.execute(
+            "UPDATE users SET deletion_status = 'Rejected' WHERE id = ?", (user_id,)
+        )
+        flash(f"Marked deletion request for {user['name']} as Rejected.", "info")
+        next_target = request.form.get("next", "").strip()
+        if next_target and is_safe_next_url(next_target):
+            return redirect(next_target)
+        return redirect(url_for("admin_users"))
+
+    @app.route("/admin/settings/appearance", methods=["POST"])
+    @admin_required
+    def admin_update_appearance():
+        db = get_db()
+        site_theme = request.form.get("site_theme", "red_white").strip()
+        site_font = request.form.get("site_font", "inter").strip()
+        if site_theme not in STORE_THEMES:
+            site_theme = "red_white"
+        if site_font not in STORE_FONTS:
+            site_font = "inter"
+        db.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('site_theme', ?)",
+            (site_theme,),
+        )
+        db.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('site_font', ?)",
+            (site_font,),
+        )
+        flash(
+            f"Updated storefront theme to {STORE_THEMES[site_theme]['name']} & font to {STORE_FONTS[site_font]['name']}.",
+            "success",
+        )
+        next_target = request.form.get("next", "").strip()
+        if next_target and is_safe_next_url(next_target):
+            return redirect(next_target)
+        return redirect(url_for("admin_payment_settings"))
+
     @app.route("/admin/settings/marquee", methods=["POST"])
     @admin_required
     def admin_update_marquee():
         db = get_db()
         marquee_text = request.form.get("marquee_text", "").strip()
+        next_target = request.form.get("next", "").strip()
+        target_url = next_target if (next_target and is_safe_next_url(next_target)) else url_for("admin_dashboard")
         if not marquee_text:
             flash("Please enter marquee announcement text.", "warning")
-            return redirect(url_for("admin_dashboard"))
+            return redirect(target_url)
         db.execute(
             "INSERT OR REPLACE INTO settings (key, value) VALUES ('marquee_text', ?)",
             (marquee_text,),
         )
         flash("Updated top marquee banner text.", "success")
-        return redirect(url_for("admin_dashboard"))
+        return redirect(target_url)
 
     @app.route("/admin/logs")
     @admin_required
@@ -2258,10 +2718,11 @@ def create_app(test_config: dict | None = None) -> Flask:
             cost_price = round(float(request.form.get("cost_price", "0") or 0), 2)
             mrp = round(float(request.form.get("mrp", "0") or 0), 2)
             quantity = int(request.form.get("quantity", "0"))
+            max_per_user = max(0, int(request.form.get("max_per_user", "0") or 0))
             year = int(request.form.get("year", "2025") or 2025)
             advance_amt = round(float(request.form.get("prebook_advance_amount", "0") or 0), 2)
         except ValueError:
-            flash("Price, cost price, quantity, advance amount, and year must be valid numbers.", "danger")
+            flash("Price, cost price, quantity, purchase limit, advance amount, and year must be valid numbers.", "danger")
             return redirect(url_for("admin_add_car", mode="single"))
 
         if not car_name or not category:
@@ -2292,12 +2753,12 @@ def create_app(test_config: dict | None = None) -> Flask:
             """
             INSERT INTO products (
                 car_name, category, condition, packaging_format, scale,
-                model_number, mrp, cost_price, price, quantity,
+                model_number, mrp, cost_price, price, quantity, max_per_user,
                 eta, po_deadline,
                 series, year, color, image_url, description,
                 is_prebook, prebook_total_slots, prebook_advance_amount, prebook_in_stock,
                 is_vip, is_active, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, 0, ?, 1, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, 0, ?, 1, ?, ?)
             """,
             (
                 car_name,
@@ -2310,6 +2771,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                 cost_price,
                 price,
                 quantity,
+                max_per_user,
                 eta,
                 po_deadline,
                 series,
@@ -2358,6 +2820,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         prices = request.form.getlist("bulk_price")
         cost_prices = request.form.getlist("bulk_cost_price")
         quantities = request.form.getlist("bulk_quantity")
+        max_per_users = request.form.getlist("bulk_max_per_user")
         etas = request.form.getlist("bulk_eta")
         po_deadlines = request.form.getlist("bulk_po_deadline")
         vip_flags = request.form.getlist("bulk_is_vip")
@@ -2400,9 +2863,10 @@ def create_app(test_config: dict | None = None) -> Flask:
                 pr = round(float(prices[idx] if idx < len(prices) else "0"), 2)
                 cp = round(float((cost_prices[idx] if idx < len(cost_prices) else "0") or 0), 2)
                 qty = int(quantities[idx] if idx < len(quantities) else "0")
+                mpu = max(0, int((max_per_users[idx] if idx < len(max_per_users) else "0") or 0))
                 yr = int((years[idx] if idx < len(years) else "2025") or 2025)
             except ValueError:
-                flash(f"Car #{idx + 1}: price, cost price, quantity, and year must be valid numbers.", "danger")
+                flash(f"Car #{idx + 1}: price, cost price, quantity, purchase limit, and year must be valid numbers.", "danger")
                 return redirect(url_for("admin_add_car", mode="bulk"))
 
             if not car_name or not cat:
@@ -2427,6 +2891,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                     "cost_price": cp,
                     "price": pr,
                     "quantity": qty,
+                    "max_per_user": mpu,
                     "series": ser,
                     "year": yr,
                     "color": col,
@@ -2444,12 +2909,12 @@ def create_app(test_config: dict | None = None) -> Flask:
                     """
                     INSERT INTO products (
                         car_name, category, condition, packaging_format, scale,
-                        model_number, mrp, cost_price, price, quantity,
+                        model_number, mrp, cost_price, price, quantity, max_per_user,
                         eta, po_deadline,
                         series, year, color, image_url, description,
                         is_prebook, prebook_total_slots, prebook_advance_amount, prebook_in_stock,
                         is_vip, is_active, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, 0, 0, 0, 0, ?, 1, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, 0, 0, 0, 0, ?, 1, ?, ?)
                     """,
                     (
                         item["car_name"],
@@ -2461,6 +2926,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                         item["cost_price"],
                         item["price"],
                         item["quantity"],
+                        item["max_per_user"],
                         item["eta"],
                         item["po_deadline"],
                         item["series"],
@@ -2533,11 +2999,12 @@ def create_app(test_config: dict | None = None) -> Flask:
                 cost_price = round(float(request.form.get("cost_price", "0") or 0), 2)
                 mrp = round(float(request.form.get("mrp", "0") or 0), 2)
                 quantity = int(request.form.get("quantity", "0"))
+                max_per_user = max(0, int(request.form.get("max_per_user", "0") or 0))
                 year = int(request.form.get("year", "2025") or 2025)
                 advance_amt = round(float(request.form.get("prebook_advance_amount", "0") or 0), 2)
                 total_slots = int(request.form.get("prebook_total_slots", str(quantity)) or quantity)
             except ValueError:
-                flash("Price, cost price, MRP, quantity, advance amount, and year must be valid numbers.", "danger")
+                flash("Price, cost price, MRP, quantity, purchase limit, advance amount, and year must be valid numbers.", "danger")
                 return redirect(url_for("admin_edit_product", product_id=product_id))
 
             if not car_name or not category:
@@ -2559,7 +3026,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                 """
                 UPDATE products
                 SET car_name = ?, category = ?, condition = ?, packaging_format = ?, scale = ?,
-                    model_number = ?, mrp = ?, cost_price = ?, price = ?, quantity = ?,
+                    model_number = ?, mrp = ?, cost_price = ?, price = ?, quantity = ?, max_per_user = ?,
                     eta = ?, po_deadline = ?,
                     series = ?, year = ?, color = ?, description = ?,
                     is_prebook = ?, prebook_total_slots = ?, prebook_advance_amount = ?,
@@ -2577,6 +3044,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                     cost_price,
                     price,
                     quantity,
+                    max_per_user,
                     eta,
                     po_deadline,
                     series,
@@ -2671,8 +3139,13 @@ def create_app(test_config: dict | None = None) -> Flask:
                 cost_price = round(float(raw_cp or 0), 2)
             else:
                 cost_price = float(prod["cost_price"] or 0)
+            if "max_per_user" in request.form:
+                raw_mpu = request.form.get("max_per_user", "").strip()
+                max_per_user = max(0, int(raw_mpu or 0))
+            else:
+                max_per_user = int((prod["max_per_user"] if "max_per_user" in prod.keys() else 0) or 0)
         except ValueError:
-            flash("Price, cost price, and quantity must be numeric.", "danger")
+            flash("Price, cost price, quantity, and max per customer must be numeric.", "danger")
             return redirect(redirect_target)
 
         eta = request.form.get("eta", "").strip() if "eta" in request.form else (prod["eta"] or "")
@@ -2684,18 +3157,18 @@ def create_app(test_config: dict | None = None) -> Flask:
         condition = request.form.get("condition", "").strip()
         new_condition = condition if condition in CAR_CONDITIONS else prod["condition"]
 
-        if price < 0 or cost_price < 0 or quantity < 0:
-            flash("Prices and quantity cannot be negative.", "danger")
+        if price < 0 or cost_price < 0 or quantity < 0 or max_per_user < 0:
+            flash("Prices, quantity, and purchase limit cannot be negative.", "danger")
             return redirect(redirect_target)
 
         db.execute(
             """
             UPDATE products
-            SET price = ?, cost_price = ?, quantity = ?, eta = ?, po_deadline = ?,
+            SET price = ?, cost_price = ?, quantity = ?, max_per_user = ?, eta = ?, po_deadline = ?,
                 condition = ?, updated_at = ?
             WHERE id = ?
             """,
-            (price, cost_price, quantity, eta, po_deadline, new_condition, utc_now_iso(), product_id),
+            (price, cost_price, quantity, max_per_user, eta, po_deadline, new_condition, utc_now_iso(), product_id),
         )
         flash(f"Updated {prod['car_name']} (₹{price:.2f} · Qty {quantity}).", "success")
         return redirect(redirect_target)

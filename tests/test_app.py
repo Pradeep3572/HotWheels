@@ -103,9 +103,28 @@ class HotWheelsEcommerceTests(unittest.TestCase):
         self.assertNotIn(b'target="_blank" rel="noopener" class="mm-card-title"', res.data)
 
         res_all = self.client.get("/?view=all")
-        self.assertIn(b"BMW M3 E46 GTR", res_all.data)
+        self.assertIn(b"mm-pagination", res_all.data)
+        self.assertIn(b"mm-collection-header", res_all.data)
+        self.assertNotIn(b"nav-search-form", res_all.data)
+        self.assertNotIn(b"mm-filter-panel", res_all.data)
+
+        res_oldest = self.client.get("/?view=all&sort=oldest")
+        self.assertIn(b"BMW M3 E46 GTR", res_oldest.data)
+
+        res_brands = self.client.get("/?view=brands")
+        self.assertEqual(res_brands.status_code, 200)
+        self.assertIn(b"All Brands", res_brands.data)
+        self.assertIn(b"Hot Wheels", res_brands.data)
+        self.assertIn(b"Mini GT", res_brands.data)
+        self.assertNotIn(b"mm-card-title", res_brands.data)
 
         res_bmw = self.client.get("/?category=BMW")
+        self.assertIn(b"BMW Models", res_bmw.data)
+        self.assertIn(b"collection-filter-toggle", res_bmw.data)
+        self.assertIn(b"collection-filter-drawer", res_bmw.data)
+        self.assertIn(b"SORT: OLDEST", res_bmw.data)
+        self.assertIn(b"SORT: PRICE HIGH TO LOW", res_bmw.data)
+        self.assertIn(b"SORT: PRICE LOW TO HIGH", res_bmw.data)
         self.assertIn(b"BMW M3 E46 GTR", res_bmw.data)
         self.assertNotIn(b"1969 Dodge Charger R/T", res_bmw.data)
 
@@ -1239,10 +1258,16 @@ class HotWheelsEcommerceTests(unittest.TestCase):
         self.assertIn(b"400.00", exp_res.data)
 
     def test_quick_edit_unified_drop_toggle_and_mobile_filters(self):
-        # 1. Storefront uses sideways scrollable filter-scroll-row below search bar
+        # 1. Default homepage keeps header search clean (no congested filter box); collection view has filter-scroll-row
         home = self.client.get("/")
         self.assertEqual(home.status_code, 200)
-        self.assertIn(b"filter-scroll-row", home.data)
+        self.assertIn(b"mobile-search-toggle", home.data)
+        self.assertIn(b"bnav-4", home.data)
+        self.assertNotIn(b"mm-filter-panel", home.data)
+
+        all_view = self.client.get("/?view=all")
+        self.assertEqual(all_view.status_code, 200)
+        self.assertIn(b"filter-scroll-row", all_view.data)
 
         # 2. Admin /admin/add-car contains both Single Drop and Bulk Drop panels on the same page
         admin_c = self.app.test_client()
@@ -1284,6 +1309,11 @@ class HotWheelsEcommerceTests(unittest.TestCase):
         self.assertIn(b"Q4 2025", pdp.data)
         self.assertIn(b"2025-11-30", pdp.data)
 
+        # Low stock badge (< 5 left) appears on storefront card
+        search_low = self.client.get("/?q=BNR34")
+        self.assertEqual(search_low.status_code, 200)
+        self.assertIn(b"Low Stock (3 left)", search_low.data)
+
     def test_featured_brands_horizontal_scroll_delist_delete_and_social_links(self):
         # 1. Homepage renders Featured Brands, Horizontal In-Hand Stock (10 + Remaining), & WhatsApp/Instagram links
         home = self.client.get("/")
@@ -1301,6 +1331,18 @@ class HotWheelsEcommerceTests(unittest.TestCase):
         self.assertIn(b"https://wa.me/", home.data)
         self.assertIn(b"Hey%20Minimotors", home.data)
         self.assertIn(b"Instagram", home.data)
+        self.assertNotIn(b"LIVE STOCK TIERS", home.data)
+        self.assertNotIn(b'id="nav-cart-count"', home.data)
+
+        # Adding an item to cart shows the cart badge count (> 0)
+        sample_car = self._get_product_by_name("BMW M4 GT3")
+        cart_res = self.client.post(
+            "/cart/add",
+            data={"_csrf_token": self._extract_csrf(home.data), "product_id": sample_car["id"], "quantity": 1},
+            follow_redirects=True,
+        )
+        self.assertEqual(cart_res.status_code, 200)
+        self.assertIn(b'id="nav-cart-count"', cart_res.data)
 
         # Static caching header check
         css_res = self.client.get("/static/css/style.css")
@@ -1465,6 +1507,342 @@ class HotWheelsEcommerceTests(unittest.TestCase):
             follow_redirects=True,
         )
         self.assertIn(b"Added Mini GT VIP Chase Chrome R34 to cart.", ok_cart.data)
+
+    def test_purchase_limit_max_per_user_and_removed_availability_filter(self):
+        # 1. Guest sees Sign In placed AFTER cart-pill, and /login highlights nav-signin-btn active
+        home = self.client.get("/")
+        self.assertEqual(home.status_code, 200)
+        cart_pos = home.data.find(b"cart-pill")
+        signin_pos = home.data.find(b"nav-signin-btn")
+        self.assertGreater(cart_pos, 0)
+        self.assertGreater(signin_pos, cart_pos)
+
+        login_pg = self.client.get("/login")
+        self.assertIn(b"nav-signin-btn active", login_pg.data)
+
+        # Storefront filter drawer must NOT expose the availability dropdown
+        all_pg = self.client.get("/?view=all")
+        self.assertNotIn(b'name="availability"', all_pg.data)
+
+        # 2. Admin drops a limited-per-buyer car (qty=6, max_per_user=2)
+        admin_c = self.app.test_client()
+        self._login_admin(admin_c)
+        add_pg = admin_c.get("/admin/add-car")
+        admin_c.post(
+            "/admin/products/add",
+            data={
+                "_csrf_token": self._extract_csrf(add_pg.data),
+                "car_name": "Hot Wheels RLC Limited Skyline",
+                "category": "Hot Wheels",
+                "condition": "New/Sealed",
+                "packaging_format": "Acrylic",
+                "scale": "1:64",
+                "price": "1999",
+                "quantity": "6",
+                "max_per_user": "2",
+            },
+            follow_redirects=True,
+        )
+        car = self._get_product_by_name("Hot Wheels RLC Limited Skyline")
+        self.assertEqual(car["max_per_user"], 2)
+
+        # PDP shows restriction in description and sets max="2"
+        pdp = self.client.get(f"/product/{car['id']}")
+        self.assertIn(b"Maximum 2 units allowed per customer", pdp.data)
+        self.assertIn(b'max="2"', pdp.data)
+
+        # 3. Buyer tries adding 4 -> clamped to 2; updating to 3 -> clamped to 2
+        b1 = self.app.test_client()
+        self._register_and_login_buyer(b1, "Collector One", "col.one@gmail.com", f"/product/{car['id']}")
+        pdp_b1 = b1.get(f"/product/{car['id']}")
+        add_res = b1.post(
+            "/cart/add",
+            data={"_csrf_token": self._extract_csrf(pdp_b1.data), "product_id": car["id"], "quantity": 4},
+            follow_redirects=True,
+        )
+        self.assertIn(b"Limit applied: maximum 2 unit(s)", add_res.data)
+
+        cart_pg = b1.get("/cart")
+        upd_res = b1.post(
+            "/cart/update",
+            data={"_csrf_token": self._extract_csrf(cart_pg.data), "product_id": car["id"], "quantity": 3},
+            follow_redirects=True,
+        )
+        self.assertIn(b"Limit applied: maximum 2 unit(s)", upd_res.data)
+
+        # 4. Buyer buys 2 -> then cannot buy a 3rd unit in a new order
+        chk = b1.get("/checkout")
+        ord_res = b1.post(
+            "/checkout",
+            data={
+                "_csrf_token": self._extract_csrf(chk.data),
+                "idempotency_key": self._extract_idempotency_key(chk.data),
+                "shipping_name": "Collector One",
+                "shipping_phone": "9876543210",
+                "shipping_address": "12 Race Rd, Bengaluru 560001",
+                "transaction_ref": "UTRLIMIT1001",
+                "payment_app": "Google Pay",
+                "receipt_file": (io.BytesIO(b"\x89PNG\r\n\x1a\nc"), "ss.png"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(ord_res.status_code, 200)
+
+        pdp_after = b1.get(f"/product/{car['id']}")
+        self.assertIn(b"Purchase Limit Reached", pdp_after.data)
+        blocked_res = b1.post(
+            "/cart/add",
+            data={"_csrf_token": self._extract_csrf(pdp_after.data), "product_id": car["id"], "quantity": 1},
+            follow_redirects=True,
+        )
+        self.assertIn(b"Purchase limit reached", blocked_res.data)
+
+        # 5. Another buyer can still buy up to 2 units
+        b2 = self.app.test_client()
+        self._register_and_login_buyer(b2, "Collector Two", "col.two@gmail.com", "/")
+        h2 = b2.get(f"/product/{car['id']}")
+        ok2 = b2.post(
+            "/cart/add",
+            data={"_csrf_token": self._extract_csrf(h2.data), "product_id": car["id"], "quantity": 2},
+            follow_redirects=True,
+        )
+        self.assertIn(b"Added Hot Wheels RLC Limited Skyline to cart.", ok2.data)
+
+    def test_themes_fonts_buyer_profile_and_account_deletion_workflow(self):
+        # 1. Guest has no /profile access
+        guest_prof = self.client.get("/profile", follow_redirects=False)
+        self.assertEqual(guest_prof.status_code, 302)
+
+        # 2. Admin sets storefront default theme & font
+        admin_c = self.app.test_client()
+        self._login_admin(admin_c)
+        pay_pg = admin_c.get("/admin/payment")
+        app_res = admin_c.post(
+            "/admin/settings/appearance",
+            data={
+                "_csrf_token": self._extract_csrf(pay_pg.data),
+                "site_theme": "racing_blue",
+                "site_font": "montserrat",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(app_res.status_code, 200)
+        guest_home = self.client.get("/")
+        self.assertIn(b'data-theme="racing_blue" data-font="montserrat"', guest_home.data)
+
+        # 3. Registered buyer sees round profile toggle (not raw logout pill) and can customize profile + theme/font
+        b = self.app.test_client()
+        self._register_and_login_buyer(b, "Rohan Kapoor", "rohan.kapoor@gmail.com", "/")
+        b_home = b.get("/")
+        self.assertIn(b"user-profile-toggle", b_home.data)
+        self.assertIn(b"user-avatar-circle", b_home.data)
+        self.assertIn(b">R<", b_home.data)
+
+        prof_pg = b.get("/profile")
+        self.assertEqual(prof_pg.status_code, 200)
+        upd = b.post(
+            "/profile",
+            data={
+                "_csrf_token": self._extract_csrf(prof_pg.data),
+                "name": "Rohan Kapoor",
+                "phone": "9988776655",
+                "whatsapp": "9988776655",
+                "address": "88 MG Road, Bengaluru 560001",
+                "theme_key": "emerald_track",
+                "font_key": "rajdhani",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(upd.status_code, 200)
+        self.assertIn(b'data-theme="emerald_track" data-font="rajdhani"', upd.data)
+
+        # Guest still gets Admin's default theme
+        self.assertIn(b'data-theme="racing_blue" data-font="montserrat"', self.client.get("/").data)
+
+        # Checkout pre-fills saved profile details
+        bmw = self._get_product_by_name("BMW M3 E46 GTR")
+        b.post("/cart/add", data={"_csrf_token": self._extract_csrf(upd.data), "product_id": bmw["id"], "quantity": 1})
+        chk = b.get("/checkout")
+        self.assertIn(b"9988776655", chk.data)
+        self.assertIn(b"88 MG Road, Bengaluru 560001", chk.data)
+
+        # 4. Buyer submits deletion request -> notified 4-5 business days, Admin sees & approves
+        prof2 = b.get("/profile")
+        del_req = b.post(
+            "/profile/request-delete",
+            data={
+                "_csrf_token": self._extract_csrf(prof2.data),
+                "deletion_reason": "Moving abroad",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(del_req.status_code, 200)
+        self.assertIn(b"4-5 business days", del_req.data)
+
+        users_pg = admin_c.get("/admin/users")
+        self.assertIn(b"Account Deletion Requests", users_pg.data)
+        self.assertIn(b"Moving abroad", users_pg.data)
+
+        conn = get_connection(self.db_path)
+        try:
+            uid = conn.execute("SELECT id FROM users WHERE email = 'rohan.kapoor@gmail.com'").fetchone()["id"]
+        finally:
+            conn.close()
+
+        app_del = admin_c.post(
+            f"/admin/users/{uid}/approve-delete",
+            data={"_csrf_token": self._extract_csrf(users_pg.data)},
+            follow_redirects=True,
+        )
+        self.assertEqual(app_del.status_code, 200)
+        self.assertIn(b"Approved deletion for Rohan Kapoor", app_del.data)
+
+        # Deleted user can no longer sign in
+        c_after = self.app.test_client()
+        login_after = c_after.post(
+            "/login",
+            data={
+                "_csrf_token": self._extract_csrf(c_after.get("/login").data),
+                "login_mode": "buyer_login",
+                "email": "rohan.kapoor@gmail.com",
+                "password": "password123",
+            },
+        )
+        self.assertEqual(login_after.status_code, 401)
+
+    def test_admin_settings_transactions_search_days_coupon_delete_and_users_sort(self):
+        admin_c = self.app.test_client()
+        self._login_admin(admin_c)
+
+        # 1. /admin/settings has Violet theme, Marquee, and Account Deletion queue
+        set_pg = admin_c.get("/admin/settings")
+        self.assertEqual(set_pg.status_code, 200)
+        self.assertIn(b"Violet / Midnight Purple", set_pg.data)
+        self.assertIn(b"Top Announcement Marquee", set_pg.data)
+        self.assertIn(b"Account Deletion Requests", set_pg.data)
+
+        t_res = admin_c.post(
+            "/admin/settings/appearance",
+            data={
+                "_csrf_token": self._extract_csrf(set_pg.data),
+                "site_theme": "midnight_purple",
+                "site_font": "inter",
+                "next": "/admin/settings",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(t_res.status_code, 200)
+        self.assertIn(b'data-theme="midnight_purple"', self.client.get("/").data)
+
+        m_res = admin_c.post(
+            "/admin/settings/marquee",
+            data={
+                "_csrf_token": self._extract_csrf(t_res.data),
+                "marquee_text": "SETTINGS TEST DROP LIVE",
+                "next": "/admin/settings",
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"SETTINGS TEST DROP LIVE", self.client.get("/").data)
+
+        # 2. Inventory uses updated pill search + filter drawer (no old filter-panel)
+        inv_pg = admin_c.get("/admin/inventory")
+        self.assertIn(b"mm-collection-search-pill", inv_pg.data)
+        self.assertIn(b"collection-filter-toggle", inv_pg.data)
+        self.assertNotIn(b'<section class="filter-panel">', inv_pg.data)
+
+        # 3. Create 2 buyers with different total spend -> /admin/users sorts highest spent first & searches by email
+        b_low = self.app.test_client()
+        self._register_and_login_buyer(b_low, "Low Spender", "low.buyer@gmail.com", "/")
+        car_cheap = self._get_product_by_name("Twin Mill III")
+        b_low.post("/cart/add", data={"_csrf_token": self._extract_csrf(b_low.get("/").data), "product_id": car_cheap["id"], "quantity": 1})
+        chk_l = b_low.get("/checkout")
+        b_low.post(
+            "/checkout",
+            data={
+                "_csrf_token": self._extract_csrf(chk_l.data),
+                "idempotency_key": self._extract_idempotency_key(chk_l.data),
+                "shipping_name": "Low Spender",
+                "shipping_phone": "9876500001",
+                "shipping_address": "10 Low St, Delhi",
+                "transaction_ref": "UTRLOW001",
+                "payment_app": "Google Pay",
+                "receipt_file": (io.BytesIO(b"\x89PNG\r\n\x1a\nc"), "low.png"),
+            },
+            content_type="multipart/form-data",
+        )
+
+        b_high = self.app.test_client()
+        self._register_and_login_buyer(b_high, "High Spender", "high.buyer@gmail.com", "/")
+        car_pricy = self._get_product_by_name("BMW M3 E46 GTR")
+        b_high.post("/cart/add", data={"_csrf_token": self._extract_csrf(b_high.get("/").data), "product_id": car_pricy["id"], "quantity": 2})
+        chk_h = b_high.get("/checkout")
+        b_high.post(
+            "/checkout",
+            data={
+                "_csrf_token": self._extract_csrf(chk_h.data),
+                "idempotency_key": self._extract_idempotency_key(chk_h.data),
+                "shipping_name": "High Spender",
+                "shipping_phone": "9876500002",
+                "shipping_address": "20 High St, Mumbai",
+                "transaction_ref": "UTRHIGH002",
+                "payment_app": "PhonePe",
+                "receipt_file": (io.BytesIO(b"\x89PNG\r\n\x1a\nc"), "high.png"),
+            },
+            content_type="multipart/form-data",
+        )
+
+        users_pg = admin_c.get("/admin/users")
+        pos_high = users_pg.data.find(b"high.buyer@gmail.com")
+        pos_low = users_pg.data.find(b"low.buyer@gmail.com")
+        self.assertGreater(pos_high, 0)
+        self.assertGreater(pos_low, pos_high)
+
+        users_search = admin_c.get("/admin/users?q=low.buyer@gmail.com")
+        self.assertIn(b"low.buyer@gmail.com", users_search.data)
+        self.assertNotIn(b"high.buyer@gmail.com", users_search.data)
+
+        # 4. Transactions search by user name, product ID, and days filter
+        tx_by_name = admin_c.get("/admin/transactions?q=High+Spender")
+        self.assertIn(b"UTRHIGH002", tx_by_name.data)
+        self.assertNotIn(b"UTRLOW001", tx_by_name.data)
+
+        tx_by_pid = admin_c.get(f"/admin/transactions?q={car_cheap['id']}")
+        self.assertIn(b"UTRLOW001", tx_by_pid.data)
+        self.assertNotIn(b"UTRHIGH002", tx_by_pid.data)
+
+        tx_days = admin_c.get("/admin/transactions?days=7")
+        self.assertIn(b"UTRHIGH002", tx_days.data)
+
+        # 5. Coupons show mobile cards & can be deleted
+        cp_pg = admin_c.get("/admin/coupons")
+        admin_c.post(
+            "/admin/coupons/create",
+            data={
+                "_csrf_token": self._extract_csrf(cp_pg.data),
+                "discount_type": "fixed",
+                "discount_value": "50",
+                "max_uses": "3",
+            },
+            follow_redirects=True,
+        )
+        cp_list = admin_c.get("/admin/coupons")
+        self.assertIn(b"coupon-mobile-card", cp_list.data)
+        self.assertIn(b"coupon-code-pill", cp_list.data)
+
+        conn = get_connection(self.db_path)
+        try:
+            cid = conn.execute("SELECT id FROM coupons ORDER BY id DESC LIMIT 1").fetchone()["id"]
+        finally:
+            conn.close()
+
+        del_cp = admin_c.post(
+            f"/admin/coupons/{cid}/delete",
+            data={"_csrf_token": self._extract_csrf(cp_list.data)},
+            follow_redirects=True,
+        )
+        self.assertEqual(del_cp.status_code, 200)
+        self.assertIn(b"Deleted coupon", del_cp.data)
 
 
 if __name__ == "__main__":

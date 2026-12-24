@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block title %}My Profile &amp; Theme Settings — Mini Motors Market{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>My Profile &amp; Settings</h1>
+    <p class="muted">Manage your delivery details, custom storefront theme &amp; font, and account preferences.</p>
+  </div>
+  <a href="{{ url_for('index') }}" class="btn btn-outline btn-sm">Back to Shop</a>
+</div>
+
+{% if user.deletion_status == 'Pending' %}
+  <div class="flash flash-warning mb-16">
+    <strong>Account Deletion Scheduled:</strong> Your deletion request was received ({{ user.deletion_requested_at }}). Your account will be deleted in <strong>4-5 business days</strong> once approved by Admin.
+  </div>
+{% elif user.deletion_status == 'Rejected' %}
+  <div class="flash flash-info mb-16">
+    Your previous account deletion request was marked as Rejected by Admin.
+  </div>
+{% endif %}
+
+<div class="profile-grid">
+  <section class="card drop-card">
+    <h2>Profile Details &amp; Custom Look</h2>
+    <p class="muted small mb-12">Saved address &amp; phone auto-fill during UPI checkout. Themes &amp; fonts apply only to your logged-in experience.</p>
+
+    <form method="post" action="{{ url_for('user_profile') }}" class="stack-form">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+
+      <div class="form-grid">
+        <div class="field">
+          <label class="field-cap" for="profile-name">FULL NAME *</label>
+          <input id="profile-name" type="text" name="name" value="{{ user.name }}" minlength="2" required class="input input-dark">
+        </div>
+        <div class="field">
+          <label class="field-cap" for="profile-email">GMAIL ADDRESS (VERIFIED)</label>
+          <input id="profile-email" type="email" value="{{ user.email }}" disabled class="input input-dark">
+        </div>
+      </div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label class="field-cap" for="profile-phone">PHONE NUMBER</label>
+          <input id="profile-phone" type="tel" name="phone" value="{{ user.phone or '' }}" placeholder="+91 98765 43210" class="input input-dark">
+        </div>
+        <div class="field">
+          <label class="field-cap" for="profile-whatsapp">WHATSAPP NUMBER</label>
+          <input id="profile-whatsapp" type="tel" name="whatsapp" value="{{ user.whatsapp or '' }}" placeholder="+91 98765 43210" class="input input-dark">
+        </div>
+      </div>
+
+      <div class="field">
+        <label class="field-cap" for="profile-address">SHIPPING ADDRESS</label>
+        <textarea id="profile-address" name="address" rows="2" placeholder="House/Flat No, Street, City, State, PIN Code" class="input input-dark">{{ user.address or '' }}</textarea>
+      </div>
+
+      <hr class="divider">
+
+      <div class="form-grid">
+        <div class="field">
+          <label class="field-cap" for="profile-theme">MY COLOR THEME</label>
+          <select id="profile-theme" name="theme_key" class="input input-dark">
+            <option value="" {% if not user.theme_key %}selected{% endif %}>Store Default ({{ store_themes[store_settings.get('site_theme', 'red_white')]['name'] if store_settings.get('site_theme', 'red_white') in store_themes else 'Default' }})</option>
+            {% for tkey, tinfo in store_themes.items() %}
+              <option value="{{ tkey }}" {% if user.theme_key == tkey %}selected{% endif %}>{{ tinfo.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label class="field-cap" for="profile-font">MY FONT STYLE</label>
+          <select id="profile-font" name="font_key" class="input input-dark">
+            <option value="" {% if not user.font_key %}selected{% endif %}>Store Default ({{ store_fonts[store_settings.get('site_font', 'inter')]['name'] if store_settings.get('site_font', 'inter') in store_fonts else 'Inter' }})</option>
+            {% for fkey, finfo in store_fonts.items() %}
+              <option value="{{ fkey }}" {% if user.font_key == fkey %}selected{% endif %}>{{ finfo.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+
+      <button type="submit" class="btn btn-primary btn-block">Save Profile &amp; Preferences</button>
+    </form>
+  </section>
+
+  <section class="card" id="delete-account">
+    <h2>Account Security &amp; Deletion</h2>
+    <p class="muted small mb-12">
+      Need to permanently close your Mini Motors Market account? Submit a deletion request below.
+      Admin will review and delete your account within <strong>4-5 business days</strong>.
+    </p>
+
+    {% if user.is_vip %}
+      <div class="mb-12"><span class="vip-badge">&#11088; VIP MEMBER</span></div>
+    {% endif %}
+
+    {% if user.deletion_status == 'Pending' %}
+      <div class="order-note">
+        <strong>Status:</strong> Pending Admin Approval (requested {{ user.deletion_requested_at }}). Your account will be deleted in 4-5 business days.
+      </div>
+    {% else %}
+      <form method="post" action="{{ url_for('request_account_deletion') }}" class="stack-form">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <div class="field">
+          <label class="field-cap" for="deletion_reason">REASON (OPTIONAL)</label>
+          <input id="deletion_reason" type="text" name="deletion_reason" placeholder="Optional feedback or reason..." class="input input-dark">
+        </div>
+        <button type="submit" class="btn btn-logout-red btn-block">Request Account Deletion</button>
+      </form>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

@@ -37,6 +37,12 @@
   <a href="{{ url_for('admin_users') }}" class="subnav-link {% if request.endpoint == 'admin_users' %}active{% endif %}">
     Users ({{ stats.total_users }})
   </a>
+  <a href="{{ url_for('admin_settings') }}" class="subnav-link {% if request.endpoint == 'admin_settings' %}active{% endif %}">
+    Settings
+    {% if stats.pending_deletions %}
+      <span class="badge-count">{{ stats.pending_deletions }}</span>
+    {% endif %}
+  </a>
   <a href="{{ url_for('admin_logs') }}" class="subnav-link {% if request.endpoint == 'admin_logs' %}active{% endif %}">
     Logs
   </a>

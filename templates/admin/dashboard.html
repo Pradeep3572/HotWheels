@@ -63,9 +63,14 @@
     <h3>Coupons ({{ stats.active_coupons }} Active)</h3>
     <p class="muted small">Generate random coupon codes with &#8377; or % discount and limited customer redemptions.</p>
   </a>
+  <a href="{{ url_for('admin_settings') }}" class="card quick-card">
+    <span class="eyebrow">SETTINGS</span>
+    <h3>Themes, Marquee &amp; Deletions</h3>
+    <p class="muted small">Theme: {{ store_themes[settings.get('site_theme', 'red_white')]['name'] if settings.get('site_theme', 'red_white') in store_themes else 'Red & White' }} &middot; {{ stats.pending_deletions or 0 }} delete reqs</p>
+  </a>
   <a href="{{ url_for('admin_payment_settings') }}" class="card quick-card">
-    <span class="eyebrow">SETUP</span>
-    <h3>Payment &amp; Email Setup</h3>
+    <span class="eyebrow">PAYMENT</span>
+    <h3>UPI &amp; Resend Email Setup</h3>
     <p class="muted small">UPI ID: <code>{{ settings.get('upi_id', '') }}</code> &middot; Resend: {{ 'Ready' if resend_ready else 'Key Needed' }}</p>
   </a>
   <a href="{{ url_for('admin_transactions') }}" class="card quick-card">

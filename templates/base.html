@@ -6,10 +6,24 @@
   <title>{% block title %}Mini Motors Market — Collector Diecast Store{% endblock %}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Montserrat:wght@500;600;700;800;900&family=Outfit:wght@400;500;600;700;800;900&family=Poppins:wght@400;500;600;700;800;900&family=Rajdhani:wght@500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v={{ asset_v }}">
+  <style>
+    :root {
+      --bg: {{ active_theme.bg }};
+      --accent: {{ active_theme.accent }};
+      --accent-fuchsia: {{ active_theme.accent_2 }};
+      --accent-hover: {{ active_theme.hover }};
+      --accent-glow: rgba({{ active_theme.rgb }}, 0.34);
+      --accent-rgb: {{ active_theme.rgb }};
+      --accent-2-rgb: {{ active_theme.rgb_2 }};
+      --marquee-bg: {{ active_theme.marquee_bg }};
+      --btn-ink: {{ active_theme.btn_ink }};
+      --font-body: {{ active_font.stack|safe }};
+    }
+  </style>
 </head>
-<body>
+<body data-theme="{{ active_theme_key }}" data-font="{{ active_font_key }}">
   <div class="ambient-spotlight" aria-hidden="true"></div>
 
   <!-- Top Announcement Marquee Bar (Set by Admin) -->
@@ -43,37 +57,74 @@
       </a>
 
       <nav class="nav-links">
-        <form method="get" action="{{ url_for('index') }}" class="nav-search-form desktop-only" role="search">
-          <span class="nav-search-icon" aria-hidden="true">&#128269;</span>
-          <input
-            type="search"
-            name="q"
-            value="{{ request.args.get('q', '') }}"
-            placeholder="Search car / model name..."
-            class="nav-search-input"
-            aria-label="Search by car or model name"
-          >
-        </form>
+        {% if not hide_nav_search %}
+          <form method="get" action="{{ url_for('index') }}" class="nav-search-form desktop-only" role="search">
+            <span class="nav-search-icon" aria-hidden="true">&#128269;</span>
+            <input
+              type="search"
+              name="q"
+              value="{{ request.args.get('q', '') }}"
+              placeholder="Search car / model name..."
+              class="nav-search-input"
+              aria-label="Search by car or model name"
+            >
+          </form>
+
+          <button type="button" class="mobile-icon-btn mobile-only" id="mobile-search-toggle" aria-label="Search cars" aria-expanded="false">
+            &#128269;
+          </button>
+        {% endif %}
 
         <a href="{{ url_for('index') }}" class="nav-link desktop-only {% if request.endpoint == 'index' %}active{% endif %}">Browse Cars</a>
-        <a href="{{ url_for('cart_view') }}" class="nav-link cart-pill {% if request.endpoint == 'cart_view' %}active{% endif %}">
-          <span class="cart-bag-ico" aria-hidden="true">&#128717;</span>
-          <span class="desktop-only">Garage</span>
-          <span class="badge-count" id="nav-cart-count">{{ cart_count }}</span>
-        </a>
 
         {% if current_role == 'buyer' %}
           <a href="{{ url_for('buyer_orders') }}" class="nav-link desktop-only {% if request.endpoint in ('buyer_orders', 'buyer_order_detail') %}active{% endif %}">My Orders</a>
-          <span class="user-chip desktop-only" title="{{ current_user_email }}">
-            {{ current_user_name or current_user_email }}
-            {% if current_user_is_vip %}<span class="vip-badge ml-4">VIP</span>{% endif %}
-          </span>
-          <form method="post" action="{{ url_for('logout') }}" class="inline-form">
-            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-            <button type="submit" class="btn btn-logout-red btn-sm">Logout</button>
-          </form>
+        {% endif %}
+
+        <a href="{{ url_for('cart_view') }}" class="nav-link cart-pill {% if request.endpoint == 'cart_view' %}active{% endif %}" aria-label="Cart">
+          <svg class="cart-svg-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="9" cy="20" r="1.5"></circle>
+            <circle cx="18" cy="20" r="1.5"></circle>
+            <path d="M2.5 3.5h2.5l2.2 11.2a1.8 1.8 0 0 0 1.8 1.4h8.8a1.8 1.8 0 0 0 1.75-1.38L21 7.5H6"></path>
+          </svg>
+          <span class="desktop-only">Garage</span>
+          {% if cart_count > 0 %}
+            <span class="badge-count" id="nav-cart-count">{{ cart_count }}</span>
+          {% endif %}
+        </a>
+
+        {% if current_role == 'buyer' %}
+          <div class="user-menu-wrap" id="user-menu-wrap">
+            <button
+              type="button"
+              class="user-avatar-btn {% if request.endpoint == 'user_profile' %}active{% endif %}"
+              id="user-profile-toggle"
+              aria-expanded="false"
+              aria-haspopup="true"
+              aria-label="Account menu for {{ current_user_name or current_user_email }}"
+            >
+              <span class="user-avatar-circle">{{ current_user_initial }}</span>
+              <span class="user-avatar-name desktop-only">{{ current_user_first_name or 'Account' }}</span>
+            </button>
+            <div class="user-dropdown hidden" id="user-profile-dropdown" role="menu">
+              <div class="user-dropdown-head">
+                <strong>{{ current_user_name or 'Collector' }}</strong>
+                <span class="muted small">Signed-in Member</span>
+                {% if current_user_is_vip %}
+                  <span class="vip-badge mt-4">VIP MEMBER</span>
+                {% endif %}
+              </div>
+              <a href="{{ url_for('user_profile') }}" class="user-dropdown-item" role="menuitem">&#128100; Profile &amp; Themes</a>
+              <a href="{{ url_for('buyer_orders') }}" class="user-dropdown-item" role="menuitem">&#128230; My Orders</a>
+              <a href="{{ url_for('user_profile') }}#delete-account" class="user-dropdown-item user-dropdown-warn" role="menuitem">&#9888; Delete Account</a>
+              <form method="post" action="{{ url_for('logout') }}" class="user-dropdown-logout">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-logout-red btn-sm btn-block">Logout</button>
+              </form>
+            </div>
+          </div>
         {% elif current_role == 'admin' %}
-          <a href="{{ url_for('admin_dashboard') }}" class="nav-link admin-pill {% if request.endpoint and request.endpoint.startswith('admin_') %}active{% endif %}">Admin Panel</a>
+          <a href="{{ url_for('admin_dashboard') }}" class="nav-link admin-pill {% if request.endpoint and request.endpoint.startswith('admin_') %}active{% endif %}">Admin</a>
           <form method="post" action="{{ url_for('logout') }}" class="inline-form">
             <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
             <button type="submit" class="btn btn-logout-red btn-sm">Logout</button>
@@ -83,6 +134,24 @@
         {% endif %}
       </nav>
     </div>
+
+    {% if not hide_nav_search %}
+      <div class="mobile-search-drawer hidden" id="mobile-search-drawer">
+        <div class="container">
+          <form method="get" action="{{ url_for('index') }}" class="search-row" role="search">
+            <input
+              type="search"
+              name="q"
+              id="mobile-search-input"
+              value="{{ request.args.get('q', '') }}"
+              placeholder="Search by car or model name..."
+              class="input search-input"
+            >
+            <button type="submit" class="btn btn-primary btn-sm">Go</button>
+          </form>
+        </div>
+      </div>
+    {% endif %}
   </header>
 
   <main class="container main-content">
@@ -124,8 +193,9 @@
   </footer>
 
   <!-- Mobile-First Fixed Bottom Navigation -->
-  <nav class="mobile-bottom-nav" aria-label="Mobile Navigation">
-    {% if current_role == 'admin' and request.endpoint and request.endpoint.startswith('admin_') %}
+  {% set is_admin_view = (current_role == 'admin' and request.endpoint and request.endpoint.startswith('admin_')) %}
+  <nav class="mobile-bottom-nav {% if not is_admin_view %}bnav-4{% endif %}" aria-label="Mobile Navigation">
+    {% if is_admin_view %}
       <a href="{{ url_for('admin_add_car') }}" class="bnav-item {% if request.endpoint == 'admin_add_car' %}active{% endif %}">
         <span class="bnav-icon">&#9889;</span>
         <span>Drop</span>
@@ -156,24 +226,13 @@
         <span>Pre-Book</span>
       </a>
       <a href="{{ url_for('cart_view') }}" class="bnav-item {% if request.endpoint == 'cart_view' %}active{% endif %}">
-        <span class="bnav-icon">&#128722;{% if cart_count %}<em class="bnav-badge">{{ cart_count }}</em>{% endif %}</span>
+        <span class="bnav-icon">&#128722;{% if cart_count > 0 %}<em class="bnav-badge">{{ cart_count }}</em>{% endif %}</span>
         <span>Cart</span>
       </a>
       <a href="{{ url_for('buyer_orders') if current_role == 'buyer' else url_for('login', next='/orders') }}" class="bnav-item {% if request.endpoint in ('buyer_orders', 'buyer_order_detail') %}active{% endif %}">
         <span class="bnav-icon">&#128230;</span>
         <span>Orders</span>
       </a>
-      {% if current_role == 'admin' %}
-        <a href="{{ url_for('admin_dashboard') }}" class="bnav-item">
-          <span class="bnav-icon">&#9881;</span>
-          <span>Admin</span>
-        </a>
-      {% else %}
-        <a href="{{ url_for('login') }}" class="bnav-item {% if request.endpoint == 'login' %}active{% endif %}">
-          <span class="bnav-icon">&#128100;</span>
-          <span>{{ 'Account' if current_role == 'buyer' else 'Sign In' }}</span>
-        </a>
-      {% endif %}
     {% endif %}
   </nav>
 

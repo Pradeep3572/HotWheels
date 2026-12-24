@@ -62,6 +62,102 @@ ORDER_STATUSES = (
 MAX_PRODUCT_IMAGES = 8
 MAX_PRODUCT_VIDEOS = 2
 
+STORE_THEMES = {
+    "red_white": {
+        "name": "Mini Motors Red & White",
+        "accent": "#ef4444",
+        "accent_2": "#dc2626",
+        "hover": "#f87171",
+        "rgb": "239, 68, 68",
+        "rgb_2": "220, 38, 38",
+        "bg": "#050505",
+        "marquee_bg": "#120608",
+        "btn_ink": "#ffffff",
+    },
+    "midnight_purple": {
+        "name": "Violet / Midnight Purple",
+        "accent": "#a855f7",
+        "accent_2": "#d946ef",
+        "hover": "#c084fc",
+        "rgb": "168, 85, 247",
+        "rgb_2": "217, 70, 239",
+        "bg": "#050505",
+        "marquee_bg": "#0d0814",
+        "btn_ink": "#ffffff",
+    },
+    "racing_blue": {
+        "name": "Gulf Racing Blue",
+        "accent": "#3b82f6",
+        "accent_2": "#06b6d4",
+        "hover": "#60a5fa",
+        "rgb": "59, 130, 246",
+        "rgb_2": "6, 182, 212",
+        "bg": "#04070e",
+        "marquee_bg": "#060d1a",
+        "btn_ink": "#ffffff",
+    },
+    "emerald_track": {
+        "name": "British Racing Green",
+        "accent": "#10b981",
+        "accent_2": "#059669",
+        "hover": "#34d399",
+        "rgb": "16, 185, 129",
+        "rgb_2": "5, 150, 105",
+        "bg": "#040a07",
+        "marquee_bg": "#05120c",
+        "btn_ink": "#ffffff",
+    },
+    "gold_apex": {
+        "name": "Apex Carbon & Gold",
+        "accent": "#f59e0b",
+        "accent_2": "#d97706",
+        "hover": "#fbbf24",
+        "rgb": "245, 158, 11",
+        "rgb_2": "217, 119, 6",
+        "bg": "#070604",
+        "marquee_bg": "#130e04",
+        "btn_ink": "#050505",
+    },
+    "silver_monochrome": {
+        "name": "Stealth Silver & White",
+        "accent": "#e5e7eb",
+        "accent_2": "#9ca3af",
+        "hover": "#ffffff",
+        "rgb": "229, 231, 235",
+        "rgb_2": "156, 163, 175",
+        "bg": "#060608",
+        "marquee_bg": "#0e0e12",
+        "btn_ink": "#050505",
+    },
+}
+
+STORE_FONTS = {
+    "inter": {
+        "name": "Inter (Clean Sans)",
+        "stack": '"Inter", "Segoe UI", system-ui, -apple-system, sans-serif',
+    },
+    "poppins": {
+        "name": "Poppins (Geometric)",
+        "stack": '"Poppins", "Inter", system-ui, sans-serif',
+    },
+    "montserrat": {
+        "name": "Montserrat (Motorsport)",
+        "stack": '"Montserrat", "Inter", system-ui, sans-serif',
+    },
+    "rajdhani": {
+        "name": "Rajdhani (Racing Tech)",
+        "stack": '"Rajdhani", "Inter", system-ui, sans-serif',
+    },
+    "outfit": {
+        "name": "Outfit (Editorial Modern)",
+        "stack": '"Outfit", "Inter", system-ui, sans-serif',
+    },
+    "space_grotesk": {
+        "name": "Space Grotesk (Garage)",
+        "stack": '"Space Grotesk", "Inter", system-ui, sans-serif',
+    },
+}
+
 
 def utc_now_iso() -> str:
     """Return current UTC timestamp formatted for display/storage."""
@@ -115,6 +211,15 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
                 email TEXT NOT NULL UNIQUE,
                 canonical_email TEXT NOT NULL DEFAULT '',
                 password_hash TEXT NOT NULL,
+                phone TEXT NOT NULL DEFAULT '',
+                whatsapp TEXT NOT NULL DEFAULT '',
+                address TEXT NOT NULL DEFAULT '',
+                theme_key TEXT NOT NULL DEFAULT '',
+                font_key TEXT NOT NULL DEFAULT '',
+                deletion_status TEXT NOT NULL DEFAULT '',
+                deletion_reason TEXT NOT NULL DEFAULT '',
+                deletion_requested_at TEXT NOT NULL DEFAULT '',
+                is_deleted INTEGER NOT NULL DEFAULT 0,
                 is_vip INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL
             );
@@ -136,6 +241,7 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
                 cost_price REAL NOT NULL DEFAULT 0 CHECK (cost_price >= 0),
                 price REAL NOT NULL CHECK (price >= 0),
                 quantity INTEGER NOT NULL CHECK (quantity >= 0),
+                max_per_user INTEGER NOT NULL DEFAULT 0 CHECK (max_per_user >= 0),
                 series TEXT NOT NULL DEFAULT 'Mainline',
                 year INTEGER NOT NULL DEFAULT 2025,
                 color TEXT NOT NULL DEFAULT 'Flame Red',
@@ -250,12 +356,22 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
 
         # Safe additive migrations for existing DB files
         _ensure_column(conn, "users", "canonical_email", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "users", "phone", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "users", "whatsapp", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "users", "address", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "users", "theme_key", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "users", "font_key", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "users", "deletion_status", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "users", "deletion_reason", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "users", "deletion_requested_at", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "users", "is_deleted", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "users", "is_vip", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "products", "packaging_format", "TEXT NOT NULL DEFAULT 'Standard'")
         _ensure_column(conn, "products", "scale", "TEXT NOT NULL DEFAULT '1:64'")
         _ensure_column(conn, "products", "model_number", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "products", "mrp", "REAL NOT NULL DEFAULT 0")
         _ensure_column(conn, "products", "cost_price", "REAL NOT NULL DEFAULT 0")
+        _ensure_column(conn, "products", "max_per_user", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "products", "is_prebook", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "products", "prebook_total_slots", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(conn, "products", "prebook_advance_amount", "REAL NOT NULL DEFAULT 0")
@@ -380,6 +496,8 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
                 "HOTWHEELS_INSTAGRAM", "https://www.instagram.com/mini_motors_market.42/"
             ),
             "marquee_text": "WELCOME TO MINI MOTORS MARKET • SEALED, OPEN PIECE & PRE-BOOK DROPS • DELHIVERY TRACKED DISPATCH • DIRECT UPI CHECKOUT",
+            "site_theme": "red_white",
+            "site_font": "inter",
         }
         for key, value in default_settings.items():
             conn.execute(

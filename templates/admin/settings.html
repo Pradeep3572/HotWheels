@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% block title %}Admin Settings — Mini Motors Market{% endblock %}
+
+{% block content %}
+{% include "admin/_admin_nav.html" %}
+
+<div class="admin-top-grid" style="margin-top: 8px;">
+  <!-- Colour Theme & Font Options (Includes Violet / Midnight Purple) -->
+  <section class="card">
+    <h2>Colour Theme &amp; Typography</h2>
+    <p class="muted small mb-12">
+      Choose the default storefront colour theme (including Violet / Midnight Purple, Red &amp; White, Blue, Green, Gold, and Silver) and font across all visitors.
+    </p>
+
+    <form method="post" action="{{ url_for('admin_update_appearance') }}" class="stack-form">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="next" value="{{ url_for('admin_settings') }}">
+
+      <div class="field">
+        <label class="field-cap" for="settings-theme">DEFAULT COLOUR THEME</label>
+        <select id="settings-theme" name="site_theme" class="input input-dark">
+          {% set cur_theme = settings.get('site_theme', 'red_white') %}
+          {% for tkey, tinfo in store_themes.items() %}
+            <option value="{{ tkey }}" {% if cur_theme == tkey %}selected{% endif %}>{{ tinfo.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="field">
+        <label class="field-cap" for="settings-font">DEFAULT FONT</label>
+        <select id="settings-font" name="site_font" class="input input-dark">
+          {% set cur_font = settings.get('site_font', 'inter') %}
+          {% for fkey, finfo in store_fonts.items() %}
+            <option value="{{ fkey }}" {% if cur_font == fkey %}selected{% endif %}>{{ finfo.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="theme-swatch-grid">
+        {% for tkey, tinfo in store_themes.items() %}
+          <span class="theme-swatch-pill">
+            <span class="theme-dot" style="background: {{ tinfo.accent }};"></span>
+            {{ tinfo.name }}
+          </span>
+        {% endfor %}
+      </div>
+
+      <button type="submit" class="btn btn-primary btn-block mt-8">Save Theme &amp; Font</button>
+    </form>
+  </section>
+
+  <!-- Top Announcement Marquee Editor -->
+  <section class="card">
+    <h2>Top Announcement Marquee</h2>
+    <p class="muted small mb-12">
+      Update the scrolling announcement bar shown at the top of every storefront page. Separate items with <code>&bull;</code>.
+    </p>
+    <form method="post" action="{{ url_for('admin_update_marquee') }}" class="stack-form">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="next" value="{{ url_for('admin_settings') }}">
+      <div class="field">
+        <label class="field-cap" for="settings-marquee">MARQUEE TEXT *</label>
+        <textarea
+          id="settings-marquee"
+          name="marquee_text"
+          rows="3"
+          required
+          class="input input-dark"
+          placeholder="Announcement 1 • Announcement 2"
+        >{{ settings.get('marquee_text', 'WELCOME TO MINI MOTORS MARKET • SEALED, OPEN PIECE & PRE-BOOK DROPS') }}</textarea>
+      </div>
+      <button type="submit" class="btn btn-primary btn-block">Save Marquee Text</button>
+    </form>
+  </section>
+</div>
+
+<!-- Account Deletion Requests Queue -->
+<section class="card mt-16">
+  <div class="section-head">
+    <h2>&#9888; Account Deletion Requests ({{ pending_deletions|length }})</h2>
+    <p class="muted small">Buyers who requested deletion are notified of a 4-5 business day processing window until you approve or reject.</p>
+  </div>
+
+  {% if pending_deletions %}
+    <div class="stack-form mt-12">
+      {% for u in pending_deletions %}
+        <article class="inv-card">
+          <div class="inv-card-meta" style="border-top:none; padding-top:0;">
+            <div>
+              <strong>{{ u.name }}</strong> (<code>{{ u.email }}</code>)
+              {% if u.phone or u.whatsapp %}
+                <div class="muted small">Contact: {{ u.phone or u.whatsapp }}</div>
+              {% endif %}
+              <div class="muted small">Requested: {{ u.deletion_requested_at }}{% if u.deletion_reason %} &middot; Reason: {{ u.deletion_reason }}{% endif %}</div>
+            </div>
+            <div class="car-card-actions">
+              <form method="post" action="{{ url_for('admin_approve_user_delete', user_id=u.id) }}" class="inline-form">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="next" value="{{ url_for('admin_settings') }}">
+                <button type="submit" class="btn btn-logout-red btn-xs">Approve &amp; Delete Account</button>
+              </form>
+              <form method="post" action="{{ url_for('admin_reject_user_delete', user_id=u.id) }}" class="inline-form">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="next" value="{{ url_for('admin_settings') }}">
+                <button type="submit" class="btn btn-ghost btn-xs">Reject</button>
+              </form>
+            </div>
+          </div>
+        </article>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="empty-state mt-12">
+      <h3>No pending account deletion requests</h3>
+      <p class="muted small">Requests submitted from buyer profile pages will appear here for approval.</p>
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

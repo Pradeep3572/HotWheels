@@ -4,10 +4,99 @@
 {% block content %}
 {% include "admin/_admin_nav.html" %}
 
+{% if pending_deletions %}
+  <section class="card mb-12">
+    <div class="section-head">
+      <h2>&#9888; Account Deletion Requests ({{ pending_deletions|length }})</h2>
+      <p class="muted small">Review buyer requests to delete their accounts (notified 4-5 business days SLA).</p>
+    </div>
+    <div class="stack-form mt-8">
+      {% for u in pending_deletions %}
+        <div class="inv-card">
+          <div class="inv-card-meta" style="border-top:none; padding-top:0;">
+            <div>
+              <strong>{{ u.name }}</strong> (<code>{{ u.email }}</code>)
+              <div class="muted small">Requested: {{ u.deletion_requested_at }}{% if u.deletion_reason %} &middot; Reason: {{ u.deletion_reason }}{% endif %}</div>
+            </div>
+            <div class="car-card-actions">
+              <form method="post" action="{{ url_for('admin_approve_user_delete', user_id=u.id) }}" class="inline-form">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-logout-red btn-xs">Approve &amp; Delete Account</button>
+              </form>
+              <form method="post" action="{{ url_for('admin_reject_user_delete', user_id=u.id) }}" class="inline-form">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-ghost btn-xs">Reject</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+  </section>
+{% endif %}
+
 <section class="card">
+  {% set cur_q = filters.q if filters is defined else '' %}
+  {% set cur_sort = filters.sort if filters is defined else 'spent_desc' %}
   <div class="section-head">
     <h2>Registered Users ({{ users|length }})</h2>
-    <p class="muted small">Grant or revoke <strong>VIP Member</strong> access so selected buyers can unlock VIP-only drops.</p>
+    <p class="muted small">Sorted by <strong>highest purchased first</strong> by default. Search by Gmail or name, toggle <strong>VIP Member</strong>, or process deletion requests.</p>
+  </div>
+
+  <div class="mm-admin-search-header mt-12">
+    <form method="get" action="{{ url_for('admin_users') }}" class="mm-collection-search-form">
+      <div class="mm-collection-search-row">
+        <label class="mm-collection-search-pill">
+          <svg class="mm-search-svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7.5"></circle>
+            <line x1="20" y1="20" x2="16.35" y2="16.35"></line>
+          </svg>
+          <input
+            type="search"
+            name="q"
+            value="{{ cur_q }}"
+            placeholder="Search users by Gmail address or name..."
+            class="mm-collection-search-input"
+            aria-label="Search users by email"
+          >
+        </label>
+
+        <button
+          type="button"
+          class="mm-filter-circle-btn"
+          id="collection-filter-toggle"
+          aria-expanded="false"
+          aria-controls="collection-filter-drawer"
+          aria-label="Toggle user sort options"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true">
+            <line x1="4" y1="21" x2="4" y2="14"></line>
+            <line x1="4" y1="10" x2="4" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="12"></line>
+            <line x1="12" y1="8" x2="12" y2="3"></line>
+            <line x1="20" y1="21" x2="20" y2="16"></line>
+            <line x1="20" y1="12" x2="20" y2="3"></line>
+            <line x1="1" y1="14" x2="7" y2="14"></line>
+            <line x1="9" y1="8" x2="15" y2="8"></line>
+            <line x1="17" y1="16" x2="23" y2="16"></line>
+          </svg>
+        </button>
+      </div>
+
+      <div class="mm-filter-drawer" id="collection-filter-drawer">
+        <div class="mm-drawer-divider"></div>
+        <div class="filter-scroll-row">
+          <select name="sort" class="input select-sm" aria-label="Sort users" data-auto-submit="1">
+            <option value="spent_desc" {% if cur_sort == 'spent_desc' %}selected{% endif %}>Highest Purchased First</option>
+            <option value="orders_desc" {% if cur_sort == 'orders_desc' %}selected{% endif %}>Most Orders First</option>
+            <option value="newest" {% if cur_sort == 'newest' %}selected{% endif %}>Newest Registered</option>
+          </select>
+          {% if cur_q or cur_sort != 'spent_desc' %}
+            <a href="{{ url_for('admin_users') }}" class="chip">Reset</a>
+          {% endif %}
+        </div>
+      </div>
+    </form>
   </div>
   {% if users %}
     <div class="table-wrap mt-12 inv-desktop-table">
@@ -15,20 +104,28 @@
         <thead>
           <tr>
             <th>ID</th>
-            <th>Name</th>
+            <th>Name &amp; Contact</th>
             <th>Gmail Address</th>
             <th>Tier</th>
             <th>Orders</th>
             <th>Total Spent</th>
-            <th>Registered At</th>
-            <th>VIP Access</th>
+            <th>Status</th>
+            <th>Actions</th>
           </tr>
         </thead>
         <tbody>
           {% for u in users %}
             <tr>
               <td>#{{ u.id }}</td>
-              <td><strong>{{ u.name }}</strong></td>
+              <td>
+                <strong>{{ u.name }}</strong>
+                {% if u.phone or u.whatsapp %}
+                  <div class="muted small">{{ u.phone or u.whatsapp }}</div>
+                {% endif %}
+                {% if u.address %}
+                  <div class="muted small">{{ u.address }}</div>
+                {% endif %}
+              </td>
               <td><code>{{ u.email }}</code></td>
               <td>
                 {% if u.is_vip %}
@@ -39,14 +136,28 @@
               </td>
               <td>{{ u.order_count }}</td>
               <td><strong>&#8377;{{ "%.2f"|format(u.total_spent) }}</strong></td>
-              <td class="muted small">{{ u.created_at }}</td>
+              <td class="muted small">
+                {% if u.deletion_status == 'Pending' %}
+                  <span class="avail-badge avail-low">Deletion Pending</span>
+                {% else %}
+                  {{ u.created_at }}
+                {% endif %}
+              </td>
               <td>
-                <form method="post" action="{{ url_for('admin_toggle_user_vip', user_id=u.id) }}">
-                  <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-                  <button type="submit" class="btn {% if u.is_vip %}btn-danger-ghost{% else %}btn-primary{% endif %} btn-xs">
-                    {{ 'Remove VIP' if u.is_vip else 'Make VIP' }}
-                  </button>
-                </form>
+                <div class="car-card-actions">
+                  <form method="post" action="{{ url_for('admin_toggle_user_vip', user_id=u.id) }}">
+                    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="btn {% if u.is_vip %}btn-danger-ghost{% else %}btn-primary{% endif %} btn-xs">
+                      {{ 'Remove VIP' if u.is_vip else 'Make VIP' }}
+                    </button>
+                  </form>
+                  {% if u.deletion_status == 'Pending' %}
+                    <form method="post" action="{{ url_for('admin_approve_user_delete', user_id=u.id) }}">
+                      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                      <button type="submit" class="btn btn-logout-red btn-xs">Approve Delete</button>
+                    </form>
+                  {% endif %}
+                </div>
               </td>
             </tr>
           {% endfor %}
@@ -61,6 +172,9 @@
             <div>
               <strong>{{ u.name }}</strong>
               <div class="muted small">{{ u.email }}</div>
+              {% if u.phone or u.whatsapp %}
+                <div class="muted small">Phone: {{ u.phone or u.whatsapp }}</div>
+              {% endif %}
             </div>
             {% if u.is_vip %}
               <span class="vip-badge">VIP MEMBER</span>
@@ -70,12 +184,20 @@
           </div>
           <div class="inv-card-meta">
             <span class="muted small">Orders: {{ u.order_count }} &middot; Spent: &#8377;{{ "%.2f"|format(u.total_spent) }}</span>
-            <form method="post" action="{{ url_for('admin_toggle_user_vip', user_id=u.id) }}">
-              <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-              <button type="submit" class="btn {% if u.is_vip %}btn-danger-ghost{% else %}btn-primary{% endif %} btn-xs">
-                {{ 'Remove VIP' if u.is_vip else 'Make VIP' }}
-              </button>
-            </form>
+            <div class="car-card-actions">
+              <form method="post" action="{{ url_for('admin_toggle_user_vip', user_id=u.id) }}">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn {% if u.is_vip %}btn-danger-ghost{% else %}btn-primary{% endif %} btn-xs">
+                  {{ 'Remove VIP' if u.is_vip else 'Make VIP' }}
+                </button>
+              </form>
+              {% if u.deletion_status == 'Pending' %}
+                <form method="post" action="{{ url_for('admin_approve_user_delete', user_id=u.id) }}">
+                  <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                  <button type="submit" class="btn btn-logout-red btn-xs">Approve Delete</button>
+                </form>
+              {% endif %}
+            </div>
           </div>
         </article>
       {% endfor %}

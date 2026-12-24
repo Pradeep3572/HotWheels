@@ -117,12 +117,20 @@
         <strong>{{ product.condition }}</strong>
       </div>
       <div class="pdp-hl-cell">
-        <span class="field-cap">AVAILABILITY</span>
-        <strong class="avail-hl-{{ product.availability.tier }}">
-          {% if product.availability.in_stock %}
+        <span class="field-cap">STOCK STATUS</span>
+        <strong class="{% if product.quantity <= 0 %}avail-hl-out{% elif product.quantity < 5 %}avail-hl-low{% else %}avail-hl-high{% endif %}">
+          {% if product.quantity > 0 %}
             <span class="pulse-dot" aria-hidden="true"></span>
           {% endif %}
-          {{ product.availability.label }} ({{ product.quantity }} {{ 'slots' if product.is_prebook else 'left' }})
+          {% if product.quantity <= 0 %}
+            Sold Out
+          {% elif product.is_prebook %}
+            Pre-Book Open ({{ product.quantity }} slots)
+          {% elif product.quantity < 5 %}
+            Low Stock ({{ product.quantity }} left)
+          {% else %}
+            In Stock ({{ product.quantity }} left)
+          {% endif %}
         </strong>
       </div>
     </div>
@@ -130,13 +138,18 @@
     <div class="pdp-desc-box">
       <h3>Product Description</h3>
       <p>{{ product.description or 'Authentic diecast collectible inspected for collector quality.' }}</p>
+      {% if product.max_per_user and product.max_per_user > 0 %}
+        <p class="pdp-limit-note mt-8">
+          <strong>Purchase Limit:</strong> Maximum {{ product.max_per_user }} unit{{ '' if product.max_per_user == 1 else 's' }} allowed per customer.
+        </p>
+      {% endif %}
     </div>
 
     <div class="pdp-specs">
       <h3>Specifications</h3>
       <table class="spec-table">
         <tbody>
-          <tr><th>Brand / Make</th><td>Hot Wheels Diecast</td></tr>
+          <tr><th>Brand / Make</th><td>{{ product.category }} Diecast</td></tr>
           <tr><th>Category</th><td>{{ product.category }}</td></tr>
           <tr><th>Scale</th><td>{{ product.scale or '1:64' }}</td></tr>
           <tr><th>Packaging Format</th><td>{{ product.packaging_format or 'Standard' }}</td></tr>
@@ -153,13 +166,31 @@
           {% if product.po_deadline %}
             <tr><th>PO Deadline</th><td>{{ product.po_deadline }}</td></tr>
           {% endif %}
-          <tr><th>Availability</th><td>{{ product.availability.label }} ({{ product.quantity }} {{ 'slots' if product.is_prebook else 'units' }})</td></tr>
+          {% if product.max_per_user and product.max_per_user > 0 %}
+            <tr><th>Purchase Limit</th><td>Max {{ product.max_per_user }} per customer</td></tr>
+          {% endif %}
+          <tr>
+            <th>Stock</th>
+            <td>
+              {% if product.quantity <= 0 %}
+                Sold Out
+              {% elif product.quantity < 5 %}
+                Low Stock ({{ product.quantity }} {{ 'slots' if product.is_prebook else 'units' }})
+              {% else %}
+                In Stock ({{ product.quantity }} {{ 'slots' if product.is_prebook else 'units' }})
+              {% endif %}
+            </td>
+          </tr>
         </tbody>
       </table>
     </div>
 
     <div class="pdp-buy-bar">
-      {% if product.availability.in_stock %}
+      {% if product.availability.in_stock and product.effective_max <= 0 %}
+        <button type="button" class="btn btn-disabled btn-cta-pill" disabled>
+          Purchase Limit Reached (Max {{ product.max_per_user }}/Customer)
+        </button>
+      {% elif product.availability.in_stock %}
         <form method="post" action="{{ url_for('cart_add') }}" class="pdp-add-form">
           <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
           <input type="hidden" name="product_id" value="{{ product.id }}">
@@ -170,7 +201,7 @@
               type="number"
               name="quantity"
               min="1"
-              max="{{ product.quantity }}"
+              max="{{ product.effective_max }}"
               value="1"
               class="input stepper-input"
               aria-label="Quantity"

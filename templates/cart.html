@@ -29,10 +29,13 @@
               </div>
               <div class="muted small">{{ car.category }} &middot; {{ car.series }} &middot; {{ car.scale or '1:64' }} &middot; {{ car.packaging_format or 'Standard' }}</div>
               <div class="car-badges-row mt-4">
-                <span class="cond-pill {% if car.condition == 'Sealed' %}cond-pill-sealed{% else %}cond-pill-open{% endif %}">{{ car.condition }}</span>
-                <span class="avail-badge avail-{{ entry.availability.tier }}">
-                  {{ entry.availability.label }} ({{ car.quantity }})
-                </span>
+                <span class="cond-pill {% if car.condition in ('Sealed', 'New/Sealed') %}cond-pill-sealed{% else %}cond-pill-open{% endif %}">{{ car.condition }}</span>
+                {% if car.quantity > 0 and car.quantity < 5 %}
+                  <span class="avail-badge avail-low">Low Stock ({{ car.quantity }})</span>
+                {% endif %}
+                {% if entry.max_per_user and entry.max_per_user > 0 %}
+                  <span class="spec-chip">Max {{ entry.max_per_user }}/customer</span>
+                {% endif %}
                 <span class="muted small">&#8377;{{ "%.2f"|format(entry.unit_payable) }} each</span>
               </div>
               {% if entry.is_prebook %}
@@ -41,7 +44,7 @@
                 </div>
               {% endif %}
               {% if not entry.stock_ok %}
-                <div class="text-danger small mt-4">Only {{ car.quantity }} available right now!</div>
+                <div class="text-danger small mt-4">Maximum {{ entry.effective_max }} allowed right now!</div>
               {% endif %}
             </div>
           </div>
@@ -56,7 +59,7 @@
                 type="number"
                 name="quantity"
                 min="0"
-                max="{{ car.quantity }}"
+                max="{{ entry.effective_max }}"
                 value="{{ entry.requested_qty }}"
                 class="input qty-input"
               >

@@ -111,16 +111,51 @@ document.addEventListener("DOMContentLoaded", () => {
   const shareBtn = document.getElementById("pdp-share-btn");
   if (shareBtn) {
     shareBtn.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(window.location.href);
-        const old = shareBtn.textContent;
-        shareBtn.textContent = "COPIED!";
-        setTimeout(() => {
-          shareBtn.textContent = old;
-        }, 1600);
-      } catch {
-        // Fallback no-op
+      const shareUrl = window.location.href;
+      const shareTitle = document.title || "Mini Motors Market";
+      const old = shareBtn.textContent;
+      let done = false;
+
+      if (navigator.share) {
+        try {
+          await navigator.share({ title: shareTitle, url: shareUrl });
+          done = true;
+          shareBtn.textContent = "SHARED!";
+        } catch (err) {
+          if (err && err.name === "AbortError") return;
+        }
       }
+
+      if (!done && navigator.clipboard && navigator.clipboard.writeText) {
+        try {
+          await navigator.clipboard.writeText(shareUrl);
+          done = true;
+          shareBtn.textContent = "LINK COPIED!";
+        } catch {
+          // Fall through to execCommand copy
+        }
+      }
+
+      if (!done) {
+        try {
+          const tmp = document.createElement("textarea");
+          tmp.value = shareUrl;
+          tmp.setAttribute("readonly", "");
+          tmp.style.position = "fixed";
+          tmp.style.opacity = "0";
+          document.body.appendChild(tmp);
+          tmp.select();
+          done = document.execCommand("copy");
+          document.body.removeChild(tmp);
+          shareBtn.textContent = done ? "LINK COPIED!" : shareUrl;
+        } catch {
+          window.prompt("Copy this product link:", shareUrl);
+        }
+      }
+
+      setTimeout(() => {
+        shareBtn.textContent = old;
+      }, 1800);
     });
   }
 
@@ -138,7 +173,62 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 
-  // Smooth cursor-tracking 3D card tilt (desktop pointer devices only, zero mobile overhead)
+  // Mobile top-right search drawer toggle
+  const mobSearchBtn = document.getElementById("mobile-search-toggle");
+  const mobSearchDrawer = document.getElementById("mobile-search-drawer");
+  const mobSearchInput = document.getElementById("mobile-search-input");
+  if (mobSearchBtn && mobSearchDrawer) {
+    mobSearchBtn.addEventListener("click", () => {
+      const isHidden = mobSearchDrawer.classList.toggle("hidden");
+      mobSearchBtn.setAttribute("aria-expanded", String(!isHidden));
+      if (!isHidden && mobSearchInput) {
+        mobSearchInput.focus();
+      }
+    });
+  }
+
+  // Collection / Brand page smooth dropdown filter toggle & auto-submit selects
+  const colFilterBtn = document.getElementById("collection-filter-toggle");
+  const colFilterDrawer = document.getElementById("collection-filter-drawer");
+  if (colFilterBtn && colFilterDrawer) {
+    colFilterBtn.addEventListener("click", () => {
+      const isOpen = colFilterDrawer.classList.toggle("is-open");
+      colFilterBtn.classList.toggle("is-active", isOpen);
+      colFilterBtn.setAttribute("aria-expanded", String(isOpen));
+    });
+  }
+
+  document.querySelectorAll('select[data-auto-submit="1"]').forEach((sel) => {
+    sel.addEventListener("change", () => {
+      if (sel.form) sel.form.submit();
+    });
+  });
+
+  // User round avatar profile dropdown toggle
+  const userMenuWrap = document.getElementById("user-menu-wrap");
+  const userToggleBtn = document.getElementById("user-profile-toggle");
+  const userDropdown = document.getElementById("user-profile-dropdown");
+  if (userMenuWrap && userToggleBtn && userDropdown) {
+    userToggleBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const hidden = userDropdown.classList.toggle("hidden");
+      userToggleBtn.setAttribute("aria-expanded", String(!hidden));
+    });
+    document.addEventListener("click", (e) => {
+      if (!userMenuWrap.contains(e.target)) {
+        userDropdown.classList.add("hidden");
+        userToggleBtn.setAttribute("aria-expanded", "false");
+      }
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        userDropdown.classList.add("hidden");
+        userToggleBtn.setAttribute("aria-expanded", "false");
+      }
+    });
+  }
+
+  // Smooth cursor-tracking 3D card tilt (desktop pointer devices only, paused during horizontal scroll)
   if (window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
     const tiltTargets = document.querySelectorAll(".mm-card, .brand-showcase-card, .mm-viewall-card");
     tiltTargets.forEach((card) => {
@@ -149,14 +239,22 @@ document.addEventListener("DOMContentLoaded", () => {
         rafId = null;
       };
       card.addEventListener("mousemove", (e) => {
+        const scrollerParent = card.closest(".mm-carousel-outer");
+        if (scrollerParent && scrollerParent.classList.contains("is-scrolling")) {
+          if (card.style.transform) {
+            card.style.transform = "";
+            card.classList.remove("is-tilting");
+          }
+          return;
+        }
         const rect = card.getBoundingClientRect();
         if (!rect.width || !rect.height) return;
         const nx = (e.clientX - rect.left) / rect.width - 0.5;
         const ny = (e.clientY - rect.top) / rect.height - 0.5;
-        const rotY = (nx * 9).toFixed(2);
-        const rotX = (-ny * 9).toFixed(2);
+        const rotY = (nx * 7).toFixed(2);
+        const rotX = (-ny * 7).toFixed(2);
         card.classList.add("is-tilting");
-        targetTransform = `perspective(900px) rotateX(${rotX}deg) rotateY(${rotY}deg) scale3d(1.015, 1.015, 1)`;
+        targetTransform = `perspective(900px) rotateX(${rotX}deg) rotateY(${rotY}deg) scale3d(1.01, 1.01, 1)`;
         if (!rafId) rafId = requestAnimationFrame(applyTilt);
       });
       card.addEventListener("mouseleave", () => {
@@ -182,7 +280,11 @@ document.addEventListener("DOMContentLoaded", () => {
     }, 4500);
   }
 
-  // Smooth horizontal carousel arrow buttons
+  // Smooth horizontal carousel arrow buttons + mobile 3D wheel-curve effect
+  const isTouchOrSmall = () =>
+    window.innerWidth <= 860 ||
+    (window.matchMedia && window.matchMedia("(hover: none)").matches);
+
   document.querySelectorAll(".mm-carousel-outer").forEach((wrap) => {
     const scroller = wrap.querySelector(".mm-carousel-scroller");
     if (!scroller) return;
@@ -193,6 +295,64 @@ document.addEventListener("DOMContentLoaded", () => {
         scroller.scrollBy({ left: dir * step, behavior: "smooth" });
       });
     });
+
+    const slots = scroller.querySelectorAll(".mm-card-slot");
+    if (!slots.length) return;
+
+    let wheelRaf = null;
+    const updateWheelCurve = () => {
+      wheelRaf = null;
+      if (!isTouchOrSmall()) {
+        slots.forEach((slot) => {
+          if (slot.style.transform) {
+            slot.style.transform = "";
+            slot.style.opacity = "";
+          }
+        });
+        return;
+      }
+      const sRect = scroller.getBoundingClientRect();
+      if (!sRect.width) return;
+      const center = sRect.left + sRect.width / 2;
+      const denom = sRect.width * 0.68;
+
+      slots.forEach((slot) => {
+        const rect = slot.getBoundingClientRect();
+        const cardCenter = rect.left + rect.width / 2;
+        const rawNorm = (cardCenter - center) / denom;
+        if (Math.abs(rawNorm) > 1.65) {
+          return;
+        }
+        const norm = Math.max(-1.15, Math.min(1.15, rawNorm));
+        const absN = Math.abs(norm);
+        const clampedN = Math.min(1, absN);
+        // Concave inward wheel curve: center dips inward while outer cards angle smoothly toward viewer
+        const rotY = (-norm * 18).toFixed(2);
+        const scale = (0.955 + clampedN * 0.035).toFixed(3);
+        const transZ = (-((1 - clampedN) * 20)).toFixed(1);
+        const opacity = (1 - Math.min(0.26, absN * 0.16)).toFixed(2);
+        slot.style.transform = `perspective(900px) rotateY(${rotY}deg) scale(${scale}) translateZ(${transZ}px)`;
+        slot.style.opacity = opacity;
+      });
+    };
+
+    let scrollIdleTimer = null;
+    const scheduleWheel = () => {
+      wrap.classList.add("is-scrolling");
+      if (scrollIdleTimer) clearTimeout(scrollIdleTimer);
+      scrollIdleTimer = setTimeout(() => {
+        wrap.classList.remove("is-scrolling");
+      }, 150);
+      if (isTouchOrSmall() && !wheelRaf) {
+        wheelRaf = requestAnimationFrame(updateWheelCurve);
+      }
+    };
+
+    scroller.addEventListener("scroll", scheduleWheel, { passive: true });
+    window.addEventListener("resize", () => {
+      if (!wheelRaf) wheelRaf = requestAnimationFrame(updateWheelCurve);
+    }, { passive: true });
+    updateWheelCurve();
   });
 
   // Scale bottom-sheet / modal selector (Image 3 reference UI)
@@ -318,6 +478,8 @@ document.addEventListener("DOMContentLoaded", () => {
           inp.value = "";
         } else if (inp.name === "bulk_quantity") {
           inp.value = "1";
+        } else if (inp.name === "bulk_max_per_user") {
+          inp.value = "0";
         } else if (inp.name === "bulk_year") {
           inp.value = "2025";
         } else if (inp.name === "bulk_series") {
@@ -388,6 +550,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const qePrice = document.getElementById("qe-price");
     const qeCost = document.getElementById("qe-cost-price");
     const qeQty = document.getElementById("qe-quantity");
+    const qeMaxPerUser = document.getElementById("qe-max-per-user");
     const qeEta = document.getElementById("qe-eta");
     const qePo = document.getElementById("qe-po-deadline");
 
@@ -398,6 +561,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (qePrice) qePrice.value = btn.getAttribute("data-price") || "";
         if (qeCost) qeCost.value = btn.getAttribute("data-cost-price") || "";
         if (qeQty) qeQty.value = btn.getAttribute("data-quantity") || "0";
+        if (qeMaxPerUser) qeMaxPerUser.value = btn.getAttribute("data-max-per-user") || "0";
         if (qeEta) qeEta.value = btn.getAttribute("data-eta") || "";
         if (qePo) qePo.value = btn.getAttribute("data-po-deadline") || "";
         qeModal.classList.remove("hidden");

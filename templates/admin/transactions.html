@@ -5,19 +5,82 @@
 {% include "admin/_admin_nav.html" %}
 
 <section class="card">
+  {% set cur_q = filters.q if filters is defined else '' %}
+  {% set cur_days = filters.days if filters is defined else 'all' %}
   <div class="section-head-row">
     <div>
       <h2>Buyer Transactions &amp; Orders ({{ orders|length }})</h2>
       <p class="muted small">
-        Use the status dropdown to set <strong>Pending Verification</strong>, <strong>Hold</strong>, <strong>Approved</strong> (auto-shipped via <strong>Delhivery app</strong> &amp; locked), <strong>Rejected</strong> (buyer notified &amp; can resubmit), or <strong>Cancelled</strong> (locked).
+        Search by buyer name, email, order ID, or product ID, filter by days, and update order status (<strong>Approved</strong> = auto-shipped via <strong>Delhivery app</strong>).
       </p>
     </div>
-    <div class="category-chips">
-      <a href="{{ url_for('admin_transactions', status='All') }}" class="chip {% if status_filter == 'All' %}active{% endif %}">All</a>
-      {% for st in order_statuses %}
-        <a href="{{ url_for('admin_transactions', status=st) }}" class="chip {% if status_filter == st %}active{% endif %}">{{ st }}</a>
-      {% endfor %}
-    </div>
+  </div>
+
+  <div class="mm-admin-search-header mt-12">
+    <form method="get" action="{{ url_for('admin_transactions') }}" class="mm-collection-search-form">
+      <input type="hidden" name="status" value="{{ status_filter }}">
+      <div class="mm-collection-search-row">
+        <label class="mm-collection-search-pill">
+          <svg class="mm-search-svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7.5"></circle>
+            <line x1="20" y1="20" x2="16.35" y2="16.35"></line>
+          </svg>
+          <input
+            type="search"
+            name="q"
+            value="{{ cur_q }}"
+            placeholder="Search buyer name, email, or product ID..."
+            class="mm-collection-search-input"
+            aria-label="Search transactions by buyer name or product ID"
+          >
+        </label>
+
+        <button
+          type="button"
+          class="mm-filter-circle-btn"
+          id="collection-filter-toggle"
+          aria-expanded="false"
+          aria-controls="collection-filter-drawer"
+          aria-label="Toggle transaction filters"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true">
+            <line x1="4" y1="21" x2="4" y2="14"></line>
+            <line x1="4" y1="10" x2="4" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="12"></line>
+            <line x1="12" y1="8" x2="12" y2="3"></line>
+            <line x1="20" y1="21" x2="20" y2="16"></line>
+            <line x1="20" y1="12" x2="20" y2="3"></line>
+            <line x1="1" y1="14" x2="7" y2="14"></line>
+            <line x1="9" y1="8" x2="15" y2="8"></line>
+            <line x1="17" y1="16" x2="23" y2="16"></line>
+          </svg>
+        </button>
+      </div>
+
+      <div class="mm-filter-drawer" id="collection-filter-drawer">
+        <div class="mm-drawer-divider"></div>
+
+        <div class="filter-scroll-row">
+          <select name="days" class="input select-sm" aria-label="Filter transactions by days" data-auto-submit="1">
+            <option value="all" {% if cur_days == 'all' %}selected{% endif %}>All Days</option>
+            <option value="1" {% if cur_days == '1' %}selected{% endif %}>Last 24 Hours</option>
+            <option value="7" {% if cur_days == '7' %}selected{% endif %}>Last 7 Days</option>
+            <option value="30" {% if cur_days == '30' %}selected{% endif %}>Last 30 Days</option>
+            <option value="90" {% if cur_days == '90' %}selected{% endif %}>Last 90 Days</option>
+          </select>
+          {% if cur_q or cur_days != 'all' or status_filter != 'All' %}
+            <a href="{{ url_for('admin_transactions') }}" class="chip">Reset</a>
+          {% endif %}
+        </div>
+
+        <div class="category-chips">
+          <a href="{{ url_for('admin_transactions', status='All', q=cur_q, days=cur_days) }}" class="chip {% if status_filter == 'All' %}active{% endif %}">All</a>
+          {% for st in order_statuses %}
+            <a href="{{ url_for('admin_transactions', status=st, q=cur_q, days=cur_days) }}" class="chip {% if status_filter == st %}active{% endif %}">{{ st }}</a>
+          {% endfor %}
+        </div>
+      </div>
+    </form>
   </div>
 
   {% if orders %}
@@ -55,7 +118,7 @@
                 <ul class="compact-list">
                   {% for item in order.line_items %}
                     <li>
-                      {{ item.car_name }} ({{ item.category }} &middot; {{ item.condition }}) &times; {{ item.quantity }}
+                      <code>#{{ item.product_id }}</code> &middot; {{ item.car_name }} ({{ item.category }} &middot; {{ item.condition }}) &times; {{ item.quantity }}
                       {% if item.is_prebook %}
                         <span class="text-warn small">[Pre-Book: Bal &#8377;{{ "%.2f"|format(item.balance_due) }}]</span>
                       {% endif %}
