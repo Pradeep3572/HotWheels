@@ -74,6 +74,45 @@
   </section>
 </div>
 
+<!-- Google Sign-In OAuth Settings -->
+<section class="card mt-16">
+  <div class="section-head">
+    <h2>Continue with Google (OAuth 2.0 Setup)</h2>
+    <p class="muted small">
+      Add your Google Cloud OAuth credentials here (or set <code>GOOGLE_CLIENT_ID</code> &amp; <code>GOOGLE_CLIENT_SECRET</code> env vars on Render).
+      Set Authorized Redirect URI in Google Cloud Console to:
+      <code>{{ request.url_root.rstrip('/') }}/auth/google/callback</code>
+    </p>
+  </div>
+  <form method="post" action="{{ url_for('admin_update_google_oauth') }}" class="stack-form mt-12">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <div class="form-grid">
+      <div class="field">
+        <label class="field-cap" for="google_client_id">GOOGLE CLIENT ID</label>
+        <input
+          id="google_client_id"
+          type="text"
+          name="google_client_id"
+          value="{{ settings.get('google_client_id', '') }}"
+          placeholder="1234567890-xxxx.apps.googleusercontent.com"
+          class="input input-dark"
+        >
+      </div>
+      <div class="field">
+        <label class="field-cap" for="google_client_secret">GOOGLE CLIENT SECRET</label>
+        <input
+          id="google_client_secret"
+          type="password"
+          name="google_client_secret"
+          placeholder="{{ 'Configured (leave blank to keep)' if settings.get('google_client_secret') else 'GOCSPX-...' }}"
+          class="input input-dark"
+        >
+      </div>
+    </div>
+    <button type="submit" class="btn btn-primary">Save Google Sign-In Config</button>
+  </form>
+</section>
+
 <!-- Account Deletion Requests Queue -->
 <section class="card mt-16">
   <div class="section-head">

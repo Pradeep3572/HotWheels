@@ -22,6 +22,27 @@
       <form method="post" action="{{ url_for('admin_add_product') }}" enctype="multipart/form-data" class="stack-form">
         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
 
+        <!-- First Slot: Stock Type (Default In-Hand Stock, Check for Pre-Booking) -->
+        <div class="prebook-admin-toggle">
+          <div class="field-cap mb-4">1. DROP STOCK TYPE (DEFAULT: IN-HAND STOCK)</div>
+          <label class="checkbox-label">
+            <input type="checkbox" name="is_prebook" value="1" id="is-prebook-checkbox">
+            <span><strong>Pre-Booking Car</strong> (Leave unchecked for In-Hand Stock; check to accept advance booking)</span>
+          </label>
+          <div class="field hidden mt-8" id="prebook-advance-wrap">
+            <label class="field-cap" for="prebook_advance_amount">ADVANCE BOOKING AMOUNT (&#8377;) *</label>
+            <input
+              id="prebook_advance_amount"
+              type="number"
+              step="0.01"
+              min="1"
+              name="prebook_advance_amount"
+              placeholder="e.g., 200 (must be less than Price)"
+              class="input input-dark"
+            >
+          </div>
+        </div>
+
         <div class="form-grid">
           <div class="field">
             <label class="field-cap" for="car_name">MODEL NAME *</label>
@@ -126,25 +147,6 @@
           </div>
         </div>
         <div class="profit-hint small muted" id="add-profit-preview">Enter price &amp; cost price to preview unit profit.</div>
-
-        <div class="prebook-admin-toggle mt-8">
-          <label class="checkbox-label">
-            <input type="checkbox" name="is_prebook" value="1" id="is-prebook-checkbox">
-            <span>Enable Pre-Booking Mode (Customers pay advance now, balance when in stock)</span>
-          </label>
-          <div class="field hidden mt-8" id="prebook-advance-wrap">
-            <label class="field-cap" for="prebook_advance_amount">ADVANCE BOOKING AMOUNT (&#8377;) *</label>
-            <input
-              id="prebook_advance_amount"
-              type="number"
-              step="0.01"
-              min="1"
-              name="prebook_advance_amount"
-              placeholder="e.g., 200 (must be less than Price)"
-              class="input input-dark"
-            >
-          </div>
-        </div>
 
         <div class="prebook-admin-toggle mt-8">
           <label class="checkbox-label">

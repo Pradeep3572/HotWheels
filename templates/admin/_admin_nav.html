@@ -25,6 +25,12 @@
   <a href="{{ url_for('admin_prebookings') }}" class="subnav-link {% if request.endpoint == 'admin_prebookings' %}active{% endif %}">
     Pre-Booking ({{ stats.prebook_count }})
   </a>
+  <a href="{{ url_for('admin_garage_bag') }}" class="subnav-link {% if request.endpoint == 'admin_garage_bag' %}active{% endif %}">
+    Garage Bag
+    {% if stats.garage_bag_count %}
+      <span class="badge-count">{{ stats.garage_bag_count }}</span>
+    {% endif %}
+  </a>
   <a href="{{ url_for('admin_coupons') }}" class="subnav-link {% if request.endpoint == 'admin_coupons' %}active{% endif %}">
     Coupons ({{ stats.active_coupons }})
   </a>

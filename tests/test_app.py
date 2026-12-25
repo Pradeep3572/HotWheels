@@ -3,6 +3,7 @@ import os
 import re
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 from app import create_app
@@ -1843,6 +1844,278 @@ class HotWheelsEcommerceTests(unittest.TestCase):
         )
         self.assertEqual(del_cp.status_code, 200)
         self.assertIn(b"Deleted coupon", del_cp.data)
+
+    def test_fixed_header_unified_login_5min_lock_delivery_garage_bag_and_ajax_cart(self):
+        # 1. Fixed top bar, no 1:64 subtitle, @mini_motors_market.42 IG handle in hero & footer
+        home = self.client.get("/")
+        self.assertEqual(home.status_code, 200)
+        self.assertIn(b"top-fixed-shell", home.data)
+        self.assertNotIn(b"1:64 Collector Garage", home.data)
+        self.assertIn(b"@mini_motors_market.42", home.data)
+        self.assertIn(b"CONTACT US", home.data)
+
+        # 2. Unified Login page hides disposable warning note, enforces 6-char password, and provides Google OAuth
+        login_pg = self.client.get("/login")
+        self.assertNotIn(b'data-tab="admin"', login_pg.data)
+        self.assertNotIn(b"no temporary emails", login_pg.data)
+        self.assertIn(b'minlength="6"', login_pg.data)
+        self.assertIn(b"/auth/google", login_pg.data)
+        self.assertIn(b"Create Profile", login_pg.data)
+
+        # Short 5-char password rejected cleanly on registration
+        short_pw_res = self.client.post(
+            "/login",
+            data={
+                "_csrf_token": self._extract_csrf(login_pg.data),
+                "login_mode": "buyer_register",
+                "name": "Short Pass",
+                "email": "short.pass.user@gmail.com",
+                "password": "12345",
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"at least 6 characters", short_pw_res.data)
+
+        role_admin_c = self.app.test_client()
+        lp = role_admin_c.get("/login")
+        adm_res = role_admin_c.post(
+            "/login",
+            data={
+                "_csrf_token": self._extract_csrf(lp.data),
+                "login_mode": "buyer_login",
+                "email": "admin",
+                "password": "admin123",
+            },
+            follow_redirects=False,
+        )
+        self.assertEqual(adm_res.status_code, 302)
+        self.assertIn("/admin", adm_res.headers["Location"])
+
+        # Configure Google OAuth in Admin Settings & test Continue with Google end-to-end
+        sett_pg = role_admin_c.get("/admin/settings")
+        role_admin_c.post(
+            "/admin/settings/google",
+            data={
+                "_csrf_token": self._extract_csrf(sett_pg.data),
+                "google_client_id": "test-google-client-id",
+                "google_client_secret": "test-google-secret",
+            },
+        )
+        g_client = self.app.test_client()
+        g_start = g_client.get("/auth/google", follow_redirects=False)
+        self.assertEqual(g_start.status_code, 302)
+        self.assertIn("accounts.google.com/o/oauth2/v2/auth", g_start.headers["Location"])
+        with g_client.session_transaction() as gs:
+            g_state = gs.get("google_oauth_state")
+        mock_tok = MagicMock(ok=True)
+        mock_tok.json.return_value = {"access_token": "mock_tok"}
+        mock_info = MagicMock(ok=True)
+        mock_info.json.return_value = {
+            "email": "oauth.collector@gmail.com",
+            "email_verified": True,
+            "name": "OAuth Collector",
+        }
+        with patch("app.requests.post", return_value=mock_tok), patch("app.requests.get", return_value=mock_info):
+            g_cb = g_client.get(f"/auth/google/callback?code=abc&state={g_state}", follow_redirects=True)
+            self.assertEqual(g_cb.status_code, 200)
+            self.assertIn(b"oauth.collector@gmail.com", g_cb.data)
+
+        # Add Car has Pre-Booking checkbox as first slot
+        add_pg = role_admin_c.get("/admin/add-car")
+        pb_pos = add_pg.data.find(b"is-prebook-checkbox")
+        name_pos = add_pg.data.find(b'id="car_name"')
+        self.assertGreater(pb_pos, 0)
+        self.assertGreater(name_pos, pb_pos)
+
+        # 3. AJAX Add to Cart returns JSON without reload & renders Added to Cart state on storefront
+        ajax_c = self.app.test_client()
+        h_ajax = ajax_c.get("/")
+        bmw = self._get_product_by_name("BMW M3 E46 GTR")
+        defender = self._get_product_by_name("Kinsmart Land Rover Defender 110")
+        ajax_res = ajax_c.post(
+            "/cart/add",
+            data={"_csrf_token": self._extract_csrf(h_ajax.data), "product_id": defender["id"], "quantity": 1},
+            headers={"X-Requested-With": "XMLHttpRequest"},
+        )
+        self.assertEqual(ajax_res.status_code, 200)
+        payload = ajax_res.get_json()
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["cart_count"], 1)
+        h_after_ajax = ajax_c.get("/")
+        self.assertIn(b"Added to Cart", h_after_ajax.data)
+
+        # 4. Drop a 1-of-1 car & verify exclusive 5-minute checkout lock blocks 2nd buyer until expired
+        role_admin_c.post(
+            "/admin/products/add",
+            data={
+                "_csrf_token": self._extract_csrf(add_pg.data),
+                "car_name": "One-of-One Ferrari F40",
+                "category": "Mini GT",
+                "condition": "New/Sealed",
+                "packaging_format": "Acrylic",
+                "scale": "1:64",
+                "price": "2500",
+                "quantity": "1",
+            },
+            follow_redirects=True,
+        )
+        f40 = self._get_product_by_name("One-of-One Ferrari F40")
+
+        b1 = self.app.test_client()
+        self._register_and_login_buyer(b1, "First Locker", "lock.one@gmail.com", "/")
+        b1.post("/cart/add", data={"_csrf_token": self._extract_csrf(b1.get("/").data), "product_id": f40["id"], "quantity": 1})
+        chk1 = b1.get("/checkout")
+        self.assertEqual(chk1.status_code, 200)
+        # Checkout removes Open in UPI App and visible Idempotency Key; shows 5-min timer & delivery cards
+        self.assertNotIn(b"Open in UPI App", chk1.data)
+        self.assertNotIn(b"Idempotency Key:", chk1.data)
+        self.assertIn(b"checkout-timer-banner", chk1.data)
+        self.assertIn(b"Within Bangalore", chk1.data)
+        self.assertIn(b"Outside Bangalore", chk1.data)
+        self.assertIn(b"Hold in Garage Bag", chk1.data)
+
+        # Buyer 2 CANNOT book or add that locked last unit while Buyer 1 holds the 5-min lock
+        b2 = self.app.test_client()
+        self._register_and_login_buyer(b2, "Second Buyer", "lock.two@gmail.com", "/")
+        b2_try = b2.post(
+            "/cart/add",
+            data={"_csrf_token": self._extract_csrf(b2.get("/").data), "product_id": f40["id"], "quantity": 1},
+            follow_redirects=True,
+        )
+        self.assertIn(b"reserved in another buyer", b2_try.data)
+
+        # Refreshing /checkout MUST NOT reset or extend the 5-minute stock lock timer
+        with b1.session_transaction() as b1s:
+            orig_exp = (datetime.now(timezone.utc) + timedelta(seconds=120)).strftime("%Y-%m-%d %H:%M:%S UTC")
+            b1s["checkout_expires_at"] = orig_exp
+        conn = get_connection(self.db_path)
+        try:
+            conn.execute(
+                "UPDATE stock_reservations SET expires_at = ? WHERE product_id = ?",
+                (orig_exp, f40["id"]),
+            )
+            chk1_refresh = b1.get("/checkout")
+            self.assertEqual(chk1_refresh.status_code, 200)
+            after_exp = conn.execute(
+                "SELECT expires_at FROM stock_reservations WHERE product_id = ?",
+                (f40["id"],),
+            ).fetchone()["expires_at"]
+            self.assertEqual(after_exp, orig_exp)
+        finally:
+            conn.close()
+
+        # Simulate 5-minute timeout expiring -> Buyer 1 submission cancels & inventory stays 1
+        conn = get_connection(self.db_path)
+        try:
+            conn.execute(
+                "UPDATE stock_reservations SET expires_at = '2020-01-01 00:00:00 UTC' WHERE product_id = ?",
+                (f40["id"],),
+            )
+        finally:
+            conn.close()
+
+        expired_post = b1.post(
+            "/checkout",
+            data={
+                "_csrf_token": self._extract_csrf(chk1.data),
+                "idempotency_key": self._extract_idempotency_key(chk1.data),
+                "delivery_method": "within_bangalore",
+                "shipping_name": "First Locker",
+                "shipping_phone": "9876500011",
+                "shipping_address": "10 Lock Rd, Bengaluru",
+                "transaction_ref": "UTREXP1",
+                "payment_app": "Google Pay",
+                "receipt_file": (io.BytesIO(b"\x89PNG\r\n\x1a\nc"), "e.png"),
+            },
+            content_type="multipart/form-data",
+            follow_redirects=True,
+        )
+        self.assertIn(b"5-minute payment timer expired", expired_post.data)
+        self.assertEqual(self._get_product_by_name("One-of-One Ferrari F40")["quantity"], 1)
+
+        # Now Buyer 2 CAN purchase the released car with Hold in Garage Bag (Rs 0 delivery)
+        b2.post("/cart/add", data={"_csrf_token": self._extract_csrf(b2.get("/").data), "product_id": f40["id"], "quantity": 1})
+        chk2 = b2.get("/checkout")
+        ord_hold = b2.post(
+            "/checkout",
+            data={
+                "_csrf_token": self._extract_csrf(chk2.data),
+                "idempotency_key": self._extract_idempotency_key(chk2.data),
+                "delivery_method": "hold_in_garage",
+                "shipping_name": "Second Buyer",
+                "shipping_phone": "9876500022",
+                "shipping_address": "22 Indiranagar, Bengaluru",
+                "transaction_ref": "UTRHOLD1",
+                "payment_app": "PhonePe",
+                "receipt_file": (io.BytesIO(b"\x89PNG\r\n\x1a\nc"), "h1.png"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(ord_hold.status_code, 200)
+        self.assertNotIn(b"Idempotency Key", ord_hold.data)
+        self.assertIn(b"2500.00", ord_hold.data)
+        self.assertIn(b"Hold in Garage Bag", ord_hold.data)
+
+        # Admin Garage Bag lists Buyer 2's held F40
+        gbag = role_admin_c.get("/admin/garage-bag")
+        self.assertEqual(gbag.status_code, 200)
+        self.assertIn(b"One-of-One Ferrari F40", gbag.data)
+        self.assertIn(b"Second Buyer", gbag.data)
+
+        # 5. Later order by Buyer 2 selecting Within Bangalore (+120) combines F40 & notifies Admin
+        b2.post("/cart/add", data={"_csrf_token": self._extract_csrf(b2.get("/").data), "product_id": bmw["id"], "quantity": 1})
+        chk2_ship = b2.get("/checkout")
+        self.assertIn(b"1 car in Garage Bag", chk2_ship.data)
+        self.assertIn(b"Transaction must be completed within", chk2_ship.data)
+        ord_ship = b2.post(
+            "/checkout",
+            data={
+                "_csrf_token": self._extract_csrf(chk2_ship.data),
+                "idempotency_key": self._extract_idempotency_key(chk2_ship.data),
+                "delivery_method": "within_bangalore",
+                "shipping_name": "Second Buyer",
+                "shipping_phone": "9876500022",
+                "shipping_address": "22 Indiranagar, Bengaluru",
+                "transaction_ref": "UTRSHIP2",
+                "payment_app": "Google Pay",
+                "receipt_file": (io.BytesIO(b"\x89PNG\r\n\x1a\nc"), "s2.png"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(ord_ship.status_code, 200)
+        self.assertIn(b"619.00", ord_ship.data)  # 499 BMW + 120 Within Bangalore delivery
+        self.assertIn(b"Combined Garage Bag", ord_ship.data)
+
+        # Admin sees DISPATCH REQUESTED in Garage Bag, sends tracking details, and checks Transactions breakdown
+        gbag2 = role_admin_c.get("/admin/garage-bag")
+        self.assertIn(b"DISPATCH REQUESTED", gbag2.data)
+        b2_row = role_admin_c.get("/admin/transactions")
+        self.assertNotIn(b"Buyer Transactions &amp; Orders (", b2_row.data)
+        self.assertIn(b"COMBO GARAGE: Pack 1 Held Car(s)", b2_row.data)
+        self.assertIn(b"499.00 &times; 1 = &#8377;499.00", b2_row.data)
+        self.assertIn(b"+ &#8377;120.00 (Within Bangalore)", b2_row.data)
+        self.assertIn(b"Total: &#8377;619.00", b2_row.data)
+
+        conn = get_connection(self.db_path)
+        try:
+            log = conn.execute("SELECT subject, body FROM email_logs ORDER BY id DESC LIMIT 1").fetchone()
+            self.assertIn("COMBO GARAGE SHIP", log["subject"])
+            self.assertIn("One-of-One Ferrari F40", log["body"])
+            b2_uid = conn.execute("SELECT id FROM users WHERE email = 'lock.two@gmail.com'").fetchone()["id"]
+        finally:
+            conn.close()
+
+        gb_disp = role_admin_c.post(
+            f"/admin/garage-bag/{b2_uid}/dispatch",
+            data={
+                "_csrf_token": self._extract_csrf(gbag2.data),
+                "courier_name": "Delhivery app",
+                "tracking_number": "DLV-GB-999",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(gb_disp.status_code, 200)
+        self.assertIn(b"DLV-GB-999", gb_disp.data)
 
 
 if __name__ == "__main__":

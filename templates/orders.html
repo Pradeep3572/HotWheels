@@ -10,6 +10,24 @@
   <a href="{{ url_for('index') }}" class="btn btn-primary">Shop More Cars</a>
 </div>
 
+{% if held_garage_items %}
+  <section class="card mb-16">
+    <div class="section-head">
+      <h2>&#128230; My Hold in Garage Bag ({{ held_garage_items|length }} drop{{ '' if held_garage_items|length == 1 else 's' }})</h2>
+      <p class="muted small">These paid cars are stored safely in your Garage Bag. Next time you order with <strong>Within Bangalore</strong> or <strong>Outside Bangalore</strong>, all held cars ship together automatically.</p>
+    </div>
+    <ul class="order-item-pills mt-8">
+      {% for g in held_garage_items %}
+        <li>
+          <strong>{{ g.car_name }}</strong> &times; {{ g.quantity }}
+          &middot; From <code>{{ g.order_code }}</code>
+          &middot; <span class="avail-badge {{ 'avail-high' if g.status == 'Held' else 'avail-limited' }}">{{ g.status }}</span>
+        </li>
+      {% endfor %}
+    </ul>
+  </section>
+{% endif %}
+
 {% if orders %}
   <div class="orders-stack">
     {% for order in orders %}
@@ -33,6 +51,10 @@
           <span>UTR: <code>{{ order.transaction_ref }}</code></span>
           <span>Paid To: <code>{{ order.upi_id_used }}</code></span>
           <span>Via: {{ order.payment_app }}</span>
+          <span>Delivery: <strong>{{ order.delivery_label }}</strong> (&#8377;{{ "%.2f"|format(order.delivery_charge or 0) }})</span>
+          {% if order.combo_garage_items %}
+            <span class="avail-badge avail-high">+{{ order.combo_garage_items|length }} Garage Bag Car(s) Combined</span>
+          {% endif %}
           {% if order.coupon_code %}
             <span class="profit-val">Coupon {{ order.coupon_code }} (&minus;&#8377;{{ "%.2f"|format(order.discount_amount or 0) }})</span>
           {% endif %}

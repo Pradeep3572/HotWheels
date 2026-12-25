@@ -78,7 +78,20 @@
           <strong class="profit-val">&minus;&#8377;{{ "%.2f"|format(order.discount_amount or 0) }}</strong>
         </div>
       {% endif %}
-      <div class="kv-row"><span>Idempotency Key</span><code>{{ order.idempotency_key }}</code></div>
+      <div class="kv-row">
+        <span>Delivery Method</span>
+        <strong>{{ order.delivery_label }} (&#8377;{{ "%.2f"|format(order.delivery_charge or 0) }})</strong>
+      </div>
+      {% if order.combo_garage_items %}
+        <div class="kv-row">
+          <span>Combined Garage Bag</span>
+          <strong class="avail-high">
+            {% for g in order.combo_garage_items %}
+              {{ g.car_name }} &times;{{ g.quantity }}{% if not loop.last %}, {% endif %}
+            {% endfor %}
+          </strong>
+        </div>
+      {% endif %}
       {% if order.payment_notes %}
         <div class="kv-row"><span>Notes</span><span>{{ order.payment_notes }}</span></div>
       {% endif %}
@@ -289,9 +302,15 @@
         {% endfor %}
       </tbody>
       <tfoot>
+        {% if (order.delivery_charge or 0) > 0 %}
         <tr>
-          <td colspan="5" class="text-right"><strong>Total Paid So Far</strong></td>
-          <td><strong class="price-big">&#8377;{{ "%.2f"|format(order.total_paid_so_far) }}</strong></td>
+          <td colspan="5" class="text-right muted">Delivery ({{ order.delivery_label }})</td>
+          <td><strong>&#8377;{{ "%.2f"|format(order.delivery_charge) }}</strong></td>
+        </tr>
+        {% endif %}
+        <tr>
+          <td colspan="5" class="text-right"><strong>Total Paid{% if (order.delivery_charge or 0) > 0 %} (incl. Delivery){% else %} So Far{% endif %}</strong></td>
+          <td><strong class="price-big">&#8377;{{ "%.2f"|format(order.grand_paid_so_far if order.grand_paid_so_far is not none else order.total_paid_so_far) }}</strong></td>
         </tr>
       </tfoot>
     </table>

@@ -26,35 +26,35 @@
 <body data-theme="{{ active_theme_key }}" data-font="{{ active_font_key }}">
   <div class="ambient-spotlight" aria-hidden="true"></div>
 
-  <!-- Top Announcement Marquee Bar (Set by Admin) -->
-  <div class="marquee-bar" aria-label="Store announcements">
-    <div class="marquee-track">
-      <div class="marquee-group">
-        {% for item in marquee_items %}
-          <span>{{ item }}</span>
-          <span class="marquee-dot" aria-hidden="true"></span>
-        {% endfor %}
-      </div>
-      <div class="marquee-group" aria-hidden="true">
-        {% for item in marquee_items %}
-          <span>{{ item }}</span>
-          <span class="marquee-dot"></span>
-        {% endfor %}
+  <!-- Fixed Top Announcement + Navigation Shell -->
+  <div class="top-fixed-shell">
+    <div class="marquee-bar" aria-label="Store announcements">
+      <div class="marquee-track">
+        <div class="marquee-group">
+          {% for item in marquee_items %}
+            <span>{{ item }}</span>
+            <span class="marquee-dot" aria-hidden="true"></span>
+          {% endfor %}
+        </div>
+        <div class="marquee-group" aria-hidden="true">
+          {% for item in marquee_items %}
+            <span>{{ item }}</span>
+            <span class="marquee-dot"></span>
+          {% endfor %}
+        </div>
       </div>
     </div>
-  </div>
 
-  <header class="site-header">
-    <div class="container nav-wrap">
-      <a class="brand" href="{{ url_for('index') }}">
-        <span class="brand-flame">
-          <img src="{{ url_for('static', filename='images/mini_motors_dp.png') }}?v={{ asset_v }}" alt="Mini Motors Market" class="brand-dp-img">
-        </span>
-        <span class="brand-text">
-          <strong>Mini Motors Market</strong>
-          <small>1:64 Collector Garage</small>
-        </span>
-      </a>
+    <header class="site-header">
+      <div class="container nav-wrap">
+        <a class="brand" href="{{ url_for('index') }}">
+          <span class="brand-flame">
+            <img src="{{ url_for('static', filename='images/mini_motors_dp.png') }}?v={{ asset_v }}" alt="Mini Motors Market" class="brand-dp-img">
+          </span>
+          <span class="brand-text">
+            <strong>Mini Motors Market</strong>
+          </span>
+        </a>
 
       <nav class="nav-links">
         {% if not hide_nav_search %}
@@ -152,7 +152,8 @@
         </div>
       </div>
     {% endif %}
-  </header>
+    </header>
+  </div>
 
   <main class="container main-content">
     {% with messages = get_flashed_messages(with_categories=true) %}
@@ -171,20 +172,28 @@
   <footer class="site-footer">
     <div class="container footer-inner">
       <div class="footer-brand-col">
-        <strong>Mini Motors Market</strong> &middot; Sealed &amp; Open Piece Diecast Collectibles
+        <strong>Mini Motors Market</strong> &middot; Diecast Collectibles
         <div class="muted small mt-4">Free browsing &amp; cart &middot; Gmail sign-in at checkout &middot; Direct UPI</div>
       </div>
       <div class="footer-connect-col">
-        <span class="footer-heading">CONNECT</span>
-        <div class="connect-links-row">
-          {% if whatsapp_href %}
-            <a href="{{ whatsapp_href }}" target="_blank" rel="noopener" class="connect-pill connect-wa" aria-label="Chat on WhatsApp">
-              <span>&#128172; WhatsApp</span>
+        <span class="footer-heading">CONTACT US</span>
+        <div class="footer-contact-row">
+          {% if instagram_url %}
+            <a href="{{ instagram_url }}" target="_blank" rel="noopener" class="footer-social-link" aria-label="Follow {{ instagram_handle }} on Instagram">
+              <svg class="ig-svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect>
+                <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path>
+                <line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line>
+              </svg>
+              <span>{{ instagram_handle }}</span>
             </a>
           {% endif %}
-          {% if instagram_url %}
-            <a href="{{ instagram_url }}" target="_blank" rel="noopener" class="connect-pill connect-ig" aria-label="Follow on Instagram">
-              <span>&#128247; Instagram</span>
+          {% if whatsapp_href %}
+            <a href="{{ whatsapp_href }}" target="_blank" rel="noopener" class="footer-social-link" aria-label="Chat on WhatsApp">
+              <svg class="wa-svg" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12.03 2C6.5 2 2 6.48 2 12c0 1.94.55 3.76 1.51 5.3L2 22l4.84-1.46A9.97 9.97 0 0 0 12.03 22C17.55 22 22 17.52 22 12S17.55 2 12.03 2zm5.77 14.23c-.24.68-1.4 1.3-1.93 1.38-.5.08-1.13.11-1.82-.11-.42-.14-.96-.32-1.66-.62-2.92-1.26-4.82-4.2-4.96-4.4-.15-.2-1.18-1.57-1.18-3s.75-2.12 1.01-2.41c.27-.29.58-.36.77-.36.19 0 .38 0 .55.01.18.01.41-.07.64.49.24.58.82 2 .89 2.15.07.14.12.31.02.51-.1.2-.14.31-.29.48-.14.17-.3.38-.43.51-.14.14-.29.3-.13.59.17.29.74 1.22 1.59 1.98 1.09.97 2.01 1.27 2.3 1.42.29.14.46.12.63-.07.17-.2.72-.84.91-1.13.19-.29.39-.24.65-.14.26.1 1.69.8 1.98.94.29.15.48.22.55.34.07.12.07.69-.17 1.37z"/>
+              </svg>
+              <span>WhatsApp</span>
             </a>
           {% endif %}
         </div>

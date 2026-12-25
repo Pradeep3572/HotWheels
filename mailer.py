@@ -173,6 +173,7 @@ def notify_admin_new_order(
     items: list[dict],
     buyer: dict,
     receipt_full_path: str | None = None,
+    combo_garage_items: list[dict] | None = None,
 ) -> dict:
     """Notify admin whenever a customer submits payment."""
     settings = get_settings(conn)
@@ -182,11 +183,19 @@ def notify_admin_new_order(
         or DEFAULT_ADMIN_GMAIL
     )
     order_kind = "PRE-BOOKING ADVANCE" if order.get("order_type") == "prebook" else "STANDARD ORDER"
+    d_method = order.get("delivery_method") or "within_bangalore"
+    d_charge = float(order.get("delivery_charge") or 0.0)
+    d_labels = {
+        "within_bangalore": "Within Bangalore",
+        "outside_bangalore": "Outside Bangalore",
+        "hold_in_garage": "Hold in Garage Bag (Ship Later)",
+    }
     lines = [
-        f"New {order_kind} payment submitted on HotWheels Vault!",
+        f"New {order_kind} payment submitted on Mini Motors Market!",
         "",
         f"Order Code: {order['order_code']}",
         f"Order Type: {order_kind}",
+        f"Delivery Method: {d_labels.get(d_method, d_method)} (INR {d_charge:.2f})",
         f"Placed At: {order['created_at']}",
         "",
         "--- Customer Details ---",
@@ -196,7 +205,7 @@ def notify_admin_new_order(
         f"Shipping Address: {order['shipping_address']}",
         "",
         "--- Payment Details ---",
-        f"Amount Paid Now: INR {order['total_amount']:.2f}",
+        f"Amount Paid Now: INR {order['total_amount']:.2f} (incl. Delivery INR {d_charge:.2f})",
         f"Paid To UPI ID: {order['upi_id_used']}",
         f"UPI App: {order['payment_app']}",
         f"UTR / Transaction Ref: {order['transaction_ref']}",
@@ -217,9 +226,32 @@ def notify_admin_new_order(
             f"- {it['car_name']} ({it['category']} | {it['condition']}) x{it['quantity']} "
             f"= INR {it['line_total']:.2f}{extra}"
         )
-    lines.extend(["", "Open Admin Panel -> Transactions to review screenshot and Approve or Reject."])
 
-    subject = f"[HotWheels Vault] New Payment Received - {order['order_code']} (UTR: {order['transaction_ref']})"
+    if d_method == "hold_in_garage":
+        lines.extend([
+            "",
+            "--- HOLD IN GARAGE BAG NOTICE ---",
+            "Customer selected HOLD IN GARAGE BAG. Keep these paid cars stored in their Garage Bag until they request shipping on a future order.",
+        ])
+
+    if combo_garage_items:
+        lines.extend([
+            "",
+            "--- COMBINE & SHIP WITH HELD GARAGE BAG CARS ---",
+            "IMPORTANT: This buyer also has previously paid cars waiting in their Hold in Garage Bag. Pack & deliver ALL of these together:",
+        ])
+        for g in combo_garage_items:
+            lines.append(
+                f"* {g['car_name']} x{g['quantity']} (Held from Order {g.get('order_code', g['order_id'])})"
+            )
+
+    lines.extend(["", "Open Admin Panel -> Transactions / Garage Bag to review screenshot and Approve or Reject."])
+
+    subject = f"[Mini Motors Market] New Payment Received - {order['order_code']} (UTR: {order['transaction_ref']})"
+    if combo_garage_items:
+        subject = f"[COMBO GARAGE SHIP] {subject}"
+    elif d_method == "hold_in_garage":
+        subject = f"[HOLD IN GARAGE] {subject}"
     return send_and_log_email(
         conn,
         recipient=admin_email,

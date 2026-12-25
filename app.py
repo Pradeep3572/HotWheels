@@ -6,8 +6,9 @@ import string
 import uuid
 from datetime import datetime, timedelta, timezone
 from functools import wraps
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
+import requests
 from flask import (
     Flask,
     Response,
@@ -22,6 +23,7 @@ from flask import (
     session,
     url_for,
 )
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
@@ -32,11 +34,13 @@ from db import (
     CAR_SCALES,
     DEFAULT_CATEGORIES,
     DEFAULT_DB_PATH,
+    DELIVERY_OPTIONS,
     FEATURED_BRANDS,
     MAX_PRODUCT_IMAGES,
     MAX_PRODUCT_VIDEOS,
     ORDER_STATUSES,
     PACKAGING_FORMATS,
+    RESERVATION_SECONDS,
     STORE_FONTS,
     STORE_THEMES,
     get_availability,
@@ -98,6 +102,7 @@ def create_app(test_config: dict | None = None) -> Flask:
     )
     if test_config:
         app.config.update(test_config)
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
 
     @app.after_request
     def _apply_cache_headers(response):
@@ -183,6 +188,54 @@ def create_app(test_config: dict | None = None) -> Flask:
             return bool(row and not row["is_deleted"] and row["is_vip"])
         return False
 
+    def purge_expired_reservations(db: sqlite3.Connection) -> None:
+        """Delete expired 5-minute checkout stock holds without altering inventory."""
+        db.execute(
+            "DELETE FROM stock_reservations WHERE expires_at <= ?",
+            (utc_now_iso(),),
+        )
+
+    def available_stock_for_user(
+        db: sqlite3.Connection, product_id: int, raw_stock: int, user_id: int | None
+    ) -> int:
+        """Return stock available to this user after subtracting active 5-min holds by other buyers."""
+        purge_expired_reservations(db)
+        now_iso = utc_now_iso()
+        if user_id:
+            row = db.execute(
+                """
+                SELECT COALESCE(SUM(quantity), 0) AS locked_qty
+                FROM stock_reservations
+                WHERE product_id = ? AND expires_at > ? AND user_id != ?
+                """,
+                (product_id, now_iso, user_id),
+            ).fetchone()
+        else:
+            row = db.execute(
+                """
+                SELECT COALESCE(SUM(quantity), 0) AS locked_qty
+                FROM stock_reservations
+                WHERE product_id = ? AND expires_at > ?
+                """,
+                (product_id, now_iso),
+            ).fetchone()
+        locked = int(row["locked_qty"] or 0) if row else 0
+        return max(0, int(raw_stock or 0) - locked)
+
+    def get_user_held_garage_items(db: sqlite3.Connection, user_id: int) -> list[dict]:
+        """Return previously paid cars sitting in Hold in Garage Bag ready to combine & ship."""
+        rows = db.execute(
+            """
+            SELECT g.*, o.order_code, o.status AS order_status
+            FROM garage_bag_items g
+            JOIN orders o ON o.id = g.order_id
+            WHERE g.user_id = ? AND g.status = 'Held' AND o.status NOT IN ('Rejected', 'Cancelled')
+            ORDER BY g.id ASC
+            """,
+            (user_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
     def remaining_customer_limit(db: sqlite3.Connection, prod: sqlite3.Row | dict, user_id: int | None) -> int | None:
         """Return max units this customer may purchase now (None if unlimited)."""
         cap = int((prod["max_per_user"] if "max_per_user" in prod.keys() else 0) or 0)
@@ -227,10 +280,11 @@ def create_app(test_config: dict | None = None) -> Flask:
             if not prod:
                 continue
             cleaned_cart[pid_str] = req_qty
-            avail = get_availability(prod["quantity"])
+            avail_qty = available_stock_for_user(db, pid, prod["quantity"], user_id)
+            avail = get_availability(avail_qty)
             rem_limit = remaining_customer_limit(db, prod, user_id)
-            effective_max = prod["quantity"] if rem_limit is None else min(prod["quantity"], rem_limit)
-            stock_ok = prod["quantity"] >= req_qty and prod["quantity"] > 0 and req_qty <= effective_max
+            effective_max = avail_qty if rem_limit is None else min(avail_qty, rem_limit)
+            stock_ok = avail_qty >= req_qty and avail_qty > 0 and req_qty <= effective_max
             if not stock_ok:
                 has_stock_issue = True
 
@@ -242,6 +296,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             items.append(
                 {
                     "product": dict(prod),
+                    "available_qty": avail_qty,
                     "availability": avail,
                     "requested_qty": req_qty,
                     "effective_max": effective_max,
@@ -415,6 +470,13 @@ def create_app(test_config: dict | None = None) -> Flask:
         instagram_url = (
             settings.get("instagram_url") or "https://www.instagram.com/mini_motors_market.42/"
         ).strip()
+        ig_slug = instagram_url.rstrip("/").rsplit("/", 1)[-1].split("?")[0].lstrip("@")
+        instagram_handle = f"@{ig_slug}" if ig_slug and "." not in ig_slug.split("/")[0][:4] else "@mini_motors_market.42"
+        if not ig_slug or ig_slug in ("instagram.com", "www.instagram.com"):
+            instagram_handle = "@mini_motors_market.42"
+        else:
+            instagram_handle = f"@{ig_slug}"
+        cart_product_ids = {int(k) for k, v in cart.items() if int(v or 0) > 0}
         marquee_raw = (
             settings.get("marquee_text")
             or "WELCOME TO MINI MOTORS MARKET • SEALED, OPEN PIECE & PRE-BOOK DROPS • DELHIVERY TRACKED DISPATCH • DIRECT UPI CHECKOUT"
@@ -434,6 +496,8 @@ def create_app(test_config: dict | None = None) -> Flask:
             "csrf_token": get_csrf_token,
             "asset_v": asset_v,
             "cart_count": sum(cart.values()),
+            "cart_product_ids": cart_product_ids,
+            "delivery_options": DELIVERY_OPTIONS,
             "current_role": session.get("role"),
             "current_user_name": session.get("user_name"),
             "current_user_email": session.get("user_email"),
@@ -451,6 +515,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             "whatsapp_display": raw_wa,
             "whatsapp_href": whatsapp_href,
             "instagram_url": instagram_url,
+            "instagram_handle": instagram_handle,
             "marquee_items": marquee_items,
             "current_user_is_vip": is_current_vip(db),
             "get_availability": get_availability,
@@ -554,10 +619,14 @@ def create_app(test_config: dict | None = None) -> Flask:
             r["product_id"]: (int(r["img_cnt"] or 0), int(r["vid_cnt"] or 0))
             for r in media_counts_rows
         }
+        user_id = session.get("user_id") if session.get("role") == "buyer" else None
+        purge_expired_reservations(db)
         products = []
         for row in rows:
             item = dict(row)
-            item["availability"] = get_availability(row["quantity"])
+            avail_qty = available_stock_for_user(db, row["id"], row["quantity"], user_id)
+            item["quantity"] = avail_qty
+            item["availability"] = get_availability(avail_qty)
             item["pricing"] = compute_product_pricing(row)
             img_cnt, vid_cnt = media_map.get(row["id"], (0, 0))
             item["photo_count"] = img_cnt
@@ -678,14 +747,16 @@ def create_app(test_config: dict | None = None) -> Flask:
             flash("This collectible is a VIP-only drop. Ask Admin to enable VIP access on your account.", "warning")
             return redirect(url_for("index"))
         product = dict(row)
-        product["availability"] = get_availability(row["quantity"])
-        product["pricing"] = compute_product_pricing(row)
         user_id = session.get("user_id") if session.get("role") == "buyer" else None
+        avail_qty = available_stock_for_user(db, row["id"], row["quantity"], user_id)
+        product["quantity"] = avail_qty
+        product["availability"] = get_availability(avail_qty)
+        product["pricing"] = compute_product_pricing(row)
         rem_limit = remaining_customer_limit(db, row, user_id)
         product["max_per_user"] = int((row["max_per_user"] if "max_per_user" in row.keys() else 0) or 0)
         product["remaining_limit"] = rem_limit
         product["effective_max"] = (
-            row["quantity"] if rem_limit is None else min(row["quantity"], rem_limit)
+            avail_qty if rem_limit is None else min(avail_qty, rem_limit)
         )
         images, videos = fetch_product_media(db, product_id)
         if not images:
@@ -754,8 +825,10 @@ def create_app(test_config: dict | None = None) -> Flask:
                 return jsonify({"ok": False, "message": msg}), 403
             flash(msg, "warning")
             return redirect(request.referrer or url_for("index"))
-        if not prod or prod["quantity"] <= 0:
-            msg = "Sorry, this Hot Wheels piece is currently out of stock."
+        user_id = session.get("user_id") if session.get("role") == "buyer" else None
+        avail_qty = available_stock_for_user(db, product_id, prod["quantity"], user_id) if prod else 0
+        if not prod or avail_qty <= 0:
+            msg = "Sorry, this car is currently out of stock or reserved in another buyer's checkout."
             if request.headers.get("X-Requested-With") == "XMLHttpRequest":
                 return jsonify({"ok": False, "message": msg}), 400
             flash(msg, "warning")
@@ -764,9 +837,8 @@ def create_app(test_config: dict | None = None) -> Flask:
         cart = get_cart_dict()
         key = str(product_id)
         current_qty = cart.get(key, 0)
-        user_id = session.get("user_id") if session.get("role") == "buyer" else None
         rem_limit = remaining_customer_limit(db, prod, user_id)
-        effective_max = prod["quantity"] if rem_limit is None else min(prod["quantity"], rem_limit)
+        effective_max = avail_qty if rem_limit is None else min(avail_qty, rem_limit)
         cap_val = int((prod["max_per_user"] if "max_per_user" in prod.keys() else 0) or 0)
 
         if effective_max <= 0:
@@ -782,15 +854,15 @@ def create_app(test_config: dict | None = None) -> Flask:
         session["checkout_idempotency_key"] = str(uuid.uuid4())
 
         if new_qty < current_qty + qty_to_add:
-            if cap_val > 0 and (rem_limit is not None and rem_limit <= prod["quantity"]):
+            if cap_val > 0 and (rem_limit is not None and rem_limit <= avail_qty):
                 msg = f"Limit applied: maximum {cap_val} unit(s) of {prod['car_name']} allowed per customer."
             else:
-                msg = f"Added maximum available stock ({prod['quantity']}) of {prod['car_name']} to cart."
+                msg = f"Added maximum available stock ({avail_qty}) of {prod['car_name']} to cart."
         else:
             msg = f"Added {prod['car_name']} to cart."
 
         if request.headers.get("X-Requested-With") == "XMLHttpRequest":
-            return jsonify({"ok": True, "message": msg, "cart_count": sum(cart.values())})
+            return jsonify({"ok": True, "message": msg, "cart_count": sum(cart.values()), "product_id": product_id})
 
         flash(msg, "success")
         next_url = request.form.get("next")
@@ -826,15 +898,18 @@ def create_app(test_config: dict | None = None) -> Flask:
                 return jsonify({"ok": False, "message": msg}), 403
             flash(msg, "warning")
             return redirect(request.referrer or url_for("index"))
-        if not prod or prod["quantity"] <= 0:
+        user_id = session.get("user_id") if session.get("role") == "buyer" else None
+        avail_qty = available_stock_for_user(db, product_id, prod["quantity"], user_id) if prod else 0
+        if not prod or avail_qty <= 0:
             cart.pop(key, None)
             save_cart_dict(cart)
-            flash("Item is no longer in stock and was removed.", "warning")
+            if user_id:
+                db.execute("DELETE FROM stock_reservations WHERE user_id = ? AND product_id = ?", (user_id, product_id))
+            flash("Item is no longer available and was removed.", "warning")
             return redirect(url_for("cart_view"))
 
-        user_id = session.get("user_id") if session.get("role") == "buyer" else None
         rem_limit = remaining_customer_limit(db, prod, user_id)
-        effective_max = prod["quantity"] if rem_limit is None else min(prod["quantity"], rem_limit)
+        effective_max = avail_qty if rem_limit is None else min(avail_qty, rem_limit)
         cap_val = int((prod["max_per_user"] if "max_per_user" in prod.keys() else 0) or 0)
 
         if effective_max <= 0:
@@ -846,7 +921,7 @@ def create_app(test_config: dict | None = None) -> Flask:
 
         if qty > effective_max:
             qty = effective_max
-            if cap_val > 0 and (rem_limit is not None and rem_limit <= prod["quantity"]):
+            if cap_val > 0 and (rem_limit is not None and rem_limit <= avail_qty):
                 flash(f"Limit applied: maximum {cap_val} unit(s) of {prod['car_name']} allowed per customer.", "warning")
             else:
                 flash(f"Adjusted {prod['car_name']} to max available stock ({qty}).", "warning")
@@ -865,6 +940,11 @@ def create_app(test_config: dict | None = None) -> Flask:
         if product_id in cart:
             cart.pop(product_id)
             save_cart_dict(cart)
+            if session.get("role") == "buyer" and session.get("user_id") and product_id.isdigit():
+                get_db().execute(
+                    "DELETE FROM stock_reservations WHERE user_id = ? AND product_id = ?",
+                    (session["user_id"], int(product_id)),
+                )
             session["checkout_idempotency_key"] = str(uuid.uuid4())
             flash("Removed car from your cart.", "info")
         return redirect(url_for("cart_view"))
@@ -872,6 +952,11 @@ def create_app(test_config: dict | None = None) -> Flask:
     @app.route("/cart/clear", methods=["POST"])
     def cart_clear():
         save_cart_dict({})
+        if session.get("role") == "buyer" and session.get("user_id"):
+            get_db().execute(
+                "DELETE FROM stock_reservations WHERE user_id = ?",
+                (session["user_id"],),
+            )
         session["checkout_idempotency_key"] = str(uuid.uuid4())
         flash("Cart cleared.", "info")
         return redirect(url_for("cart_view"))
@@ -916,8 +1001,11 @@ def create_app(test_config: dict | None = None) -> Flask:
         password = request.form.get("password", "")
         name = request.form.get("name", "").strip()
 
-        if mode == "buyer_login" and "@" not in raw_email and raw_email:
-            admin = db.execute("SELECT * FROM admins WHERE admin_id = ?", (raw_email,)).fetchone()
+        # Role-based unified login: checks admin credentials seamlessly via the single Sign In form
+        if mode != "buyer_register" and raw_email:
+            admin = db.execute(
+                "SELECT * FROM admins WHERE LOWER(admin_id) = LOWER(?)", (raw_email,)
+            ).fetchone()
             if admin and check_password_hash(admin["password_hash"], password):
                 for key in ("user_id", "user_name", "user_email"):
                     session.pop(key, None)
@@ -925,6 +1013,8 @@ def create_app(test_config: dict | None = None) -> Flask:
                 session["admin_id"] = admin["admin_id"]
                 session["admin_name"] = admin["display_name"]
                 flash(f"Welcome back, {admin['display_name']}!", "success")
+                if is_safe_next_url(next_url) and next_url.startswith("/admin"):
+                    return redirect(next_url)
                 return redirect(url_for("admin_dashboard"))
 
         is_valid_gmail, email, gmail_err = validate_non_temp_gmail(raw_email)
@@ -944,8 +1034,8 @@ def create_app(test_config: dict | None = None) -> Flask:
             if len(name) < 2:
                 flash("Please enter your full name (at least 2 characters).", "danger")
                 return render_template("login.html", next_url=next_url, active_tab="register", prefill_email=email), 400
-            if len(password) < 4:
-                flash("Please choose a password of at least 4 characters.", "danger")
+            if len(password) < 6:
+                flash("Please choose a password of at least 6 characters.", "danger")
                 return render_template("login.html", next_url=next_url, active_tab="register", prefill_email=email), 400
 
             existing = db.execute(
@@ -999,6 +1089,164 @@ def create_app(test_config: dict | None = None) -> Flask:
             session["user_email"] = user["email"]
             flash(f"Signed in as {user['email']}.", "success")
 
+        if is_safe_next_url(next_url):
+            return redirect(next_url)
+        return redirect(url_for("index"))
+
+    def _get_google_oauth_config(db: sqlite3.Connection) -> tuple[str, str]:
+        settings = get_settings(db)
+        client_id = (
+            settings.get("google_client_id", "").strip()
+            or os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+        )
+        client_secret = (
+            settings.get("google_client_secret", "").strip()
+            or os.environ.get("GOOGLE_CLIENT_SECRET", "").strip()
+        )
+        return client_id, client_secret
+
+    @app.route("/auth/google")
+    def google_auth_start():
+        db = get_db()
+        next_url = request.args.get("next", "")
+        if not is_safe_next_url(next_url):
+            next_url = ""
+        client_id, client_secret = _get_google_oauth_config(db)
+        if not client_id or not client_secret:
+            flash(
+                "Google Sign-In is not configured on this server yet. Please sign in or create an account using your Gmail & password below (Admin can configure Google OAuth in Admin Settings).",
+                "warning",
+            )
+            return redirect(url_for("login", next=next_url))
+
+        oauth_state = secrets.token_urlsafe(24)
+        session["google_oauth_state"] = oauth_state
+        session["google_oauth_next"] = next_url
+        redirect_uri = url_for("google_auth_callback", _external=True)
+        params = urlencode(
+            {
+                "client_id": client_id,
+                "redirect_uri": redirect_uri,
+                "response_type": "code",
+                "scope": "openid email profile",
+                "state": oauth_state,
+                "prompt": "select_account",
+            }
+        )
+        return redirect(f"https://accounts.google.com/o/oauth2/v2/auth?{params}")
+
+    @app.route("/auth/google/callback")
+    def google_auth_callback():
+        db = get_db()
+        next_url = session.pop("google_oauth_next", "")
+        expected_state = session.pop("google_oauth_state", None)
+        state = request.args.get("state", "")
+        error = request.args.get("error", "").strip()
+        code = request.args.get("code", "").strip()
+
+        if error:
+            flash("Google Sign-In was cancelled or denied.", "warning")
+            return redirect(url_for("login", next=next_url))
+
+        if not expected_state or not state or not secrets.compare_digest(expected_state, state):
+            flash("Invalid Google Sign-In state. Please try again.", "danger")
+            return redirect(url_for("login", next=next_url))
+
+        if not code:
+            flash("Missing authorization code from Google.", "danger")
+            return redirect(url_for("login", next=next_url))
+
+        client_id, client_secret = _get_google_oauth_config(db)
+        if not client_id or not client_secret:
+            flash("Google Sign-In is not configured.", "danger")
+            return redirect(url_for("login", next=next_url))
+
+        redirect_uri = url_for("google_auth_callback", _external=True)
+        try:
+            tok_resp = requests.post(
+                "https://oauth2.googleapis.com/token",
+                data={
+                    "code": code,
+                    "client_id": client_id,
+                    "client_secret": client_secret,
+                    "redirect_uri": redirect_uri,
+                    "grant_type": "authorization_code",
+                },
+                timeout=10,
+            )
+            tok_data = tok_resp.json() if tok_resp.ok else {}
+            access_token = tok_data.get("access_token", "")
+            if not access_token:
+                raise ValueError("Token exchange failed")
+
+            info_resp = requests.get(
+                "https://openidconnect.googleapis.com/v1/userinfo",
+                headers={"Authorization": f"Bearer {access_token}"},
+                timeout=10,
+            )
+            info = info_resp.json() if info_resp.ok else {}
+        except Exception:
+            flash("Unable to complete Google Sign-In right now. Please sign in with Gmail & password.", "danger")
+            return redirect(url_for("login", next=next_url))
+
+        raw_email = (info.get("email") or "").strip().lower()
+        if not raw_email or not info.get("email_verified"):
+            flash("Your Google account must have a verified Gmail address.", "danger")
+            return redirect(url_for("login", next=next_url))
+
+        # Check if this verified email matches an admin account
+        admin = db.execute(
+            "SELECT * FROM admins WHERE LOWER(admin_id) = LOWER(?)", (raw_email,)
+        ).fetchone()
+        if admin:
+            for key in ("user_id", "user_name", "user_email"):
+                session.pop(key, None)
+            session["role"] = "admin"
+            session["admin_id"] = admin["admin_id"]
+            session["admin_name"] = admin["display_name"]
+            flash(f"Welcome back, {admin['display_name']}!", "success")
+            if is_safe_next_url(next_url) and next_url.startswith("/admin"):
+                return redirect(next_url)
+            return redirect(url_for("admin_dashboard"))
+
+        is_valid_gmail, email, gmail_err = validate_non_temp_gmail(raw_email)
+        if not is_valid_gmail:
+            flash(gmail_err, "danger")
+            return redirect(url_for("login", next=next_url))
+
+        canon = canonical_gmail(email)
+        existing_any = db.execute(
+            "SELECT * FROM users WHERE email = ? OR canonical_email = ?",
+            (email, canon),
+        ).fetchone()
+        if existing_any and existing_any["is_deleted"]:
+            flash("This account has been deactivated. Please contact support.", "danger")
+            return redirect(url_for("login"))
+
+        if existing_any:
+            user_id = existing_any["id"]
+            user_name = existing_any["name"]
+            user_email = existing_any["email"]
+        else:
+            display_name = (info.get("name") or email.split("@", 1)[0]).strip()[:80]
+            if len(display_name) < 2:
+                display_name = "Collector"
+            now = utc_now_iso()
+            cur = db.execute(
+                "INSERT INTO users (name, email, canonical_email, password_hash, created_at) VALUES (?, ?, ?, ?, ?)",
+                (display_name, email, canon, generate_password_hash(secrets.token_urlsafe(32)), now),
+            )
+            user_id = cur.lastrowid
+            user_name = display_name
+            user_email = email
+
+        session.pop("admin_id", None)
+        session.pop("admin_name", None)
+        session["role"] = "buyer"
+        session["user_id"] = user_id
+        session["user_name"] = user_name
+        session["user_email"] = user_email
+        flash(f"Signed in with Google as {user_email}.", "success")
         if is_safe_next_url(next_url):
             return redirect(next_url)
         return redirect(url_for("index"))
@@ -1162,6 +1410,14 @@ def create_app(test_config: dict | None = None) -> Flask:
         flash("Coupon removed.", "info")
         return redirect(url_for("checkout"))
 
+    @app.route("/checkout/release-expired", methods=["POST"])
+    @buyer_required
+    def checkout_release_expired():
+        db = get_db()
+        db.execute("DELETE FROM stock_reservations WHERE user_id = ?", (session["user_id"],))
+        session.pop("checkout_expires_at", None)
+        return jsonify({"ok": True})
+
     @app.route("/checkout", methods=["GET", "POST"])
     @buyer_required
     def checkout():
@@ -1169,30 +1425,115 @@ def create_app(test_config: dict | None = None) -> Flask:
         user_id = session["user_id"]
         settings = get_settings(db)
         upi_id = settings.get("upi_id", "hotwheelsvault@okaxis")
-        payee_name = settings.get("payee_name", "HotWheels Diecast Vault")
+        payee_name = settings.get("payee_name", "Mini Motors Market")
+        held_garage_items = get_user_held_garage_items(db, user_id)
 
         if request.method == "GET":
             items, subtotal, has_stock_issue = build_cart_details(db)
             if not items:
-                flash("Your cart is empty. Browse Hot Wheels cars and add items first.", "info")
+                flash("Your cart is empty. Browse cars and add items first.", "info")
                 return redirect(url_for("index"))
             if has_stock_issue:
-                flash("Some items in your cart exceed current stock. Please review your cart.", "warning")
+                flash("Some items in your cart exceed available stock or are currently reserved by another buyer.", "warning")
                 return redirect(url_for("cart_view"))
+
+            delivery_method = request.args.get("delivery_method", "within_bangalore").strip().lower()
+            if delivery_method not in DELIVERY_OPTIONS:
+                delivery_method = "within_bangalore"
+            delivery_charge = float(DELIVERY_OPTIONS[delivery_method]["charge"])
 
             coupon, discount_amount, coupon_err = _active_session_coupon(db, subtotal)
             if coupon_err:
                 flash(coupon_err, "warning")
-            final_total = round(max(0.0, subtotal - discount_amount), 2)
+            final_total = round(max(0.0, subtotal - discount_amount) + delivery_charge, 2)
 
             idem_key = session.get("checkout_idempotency_key")
             if not idem_key:
                 idem_key = str(uuid.uuid4())
                 session["checkout_idempotency_key"] = idem_key
 
+            # Lock stock exclusively for this buyer for 5 minutes without resetting timer on page refresh
+            now_dt = datetime.now(timezone.utc)
+            now_iso = now_dt.strftime("%Y-%m-%d %H:%M:%S UTC")
+            sess_exp = session.get("checkout_expires_at", "")
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                if sess_exp and sess_exp <= now_iso:
+                    db.execute("DELETE FROM stock_reservations WHERE user_id = ?", (user_id,))
+                    db.execute("COMMIT")
+                    session.pop("checkout_expires_at", None)
+                    flash(
+                        "Your 5-minute payment timer expired and the transaction was cancelled. No inventory was modified.",
+                        "warning",
+                    )
+                    return redirect(url_for("cart_view"))
+
+                purge_expired_reservations(db)
+                existing_res = db.execute(
+                    "SELECT MIN(expires_at) AS min_exp FROM stock_reservations WHERE user_id = ? AND expires_at > ?",
+                    (user_id, now_iso),
+                ).fetchone()
+
+                candidate_dates: list[datetime] = []
+                if existing_res and existing_res["min_exp"]:
+                    try:
+                        candidate_dates.append(
+                            datetime.strptime(existing_res["min_exp"], "%Y-%m-%d %H:%M:%S UTC").replace(tzinfo=timezone.utc)
+                        )
+                    except ValueError:
+                        pass
+                if sess_exp and sess_exp > now_iso:
+                    try:
+                        candidate_dates.append(
+                            datetime.strptime(sess_exp, "%Y-%m-%d %H:%M:%S UTC").replace(tzinfo=timezone.utc)
+                        )
+                    except ValueError:
+                        pass
+
+                expires_dt = min(candidate_dates) if candidate_dates else (now_dt + timedelta(seconds=RESERVATION_SECONDS))
+                expires_iso = expires_dt.strftime("%Y-%m-%d %H:%M:%S UTC")
+                session["checkout_expires_at"] = expires_iso
+
+                cart_pids = []
+                for entry in items:
+                    pid = entry["product"]["id"]
+                    req_qty = entry["requested_qty"]
+                    cart_pids.append(pid)
+                    fresh = db.execute("SELECT quantity FROM products WHERE id = ? AND is_active = 1", (pid,)).fetchone()
+                    avail_now = available_stock_for_user(db, pid, fresh["quantity"] if fresh else 0, user_id)
+                    if not fresh or avail_now < req_qty:
+                        raise ValueError(
+                            f"{entry['product']['car_name']} is currently reserved by another buyer or out of stock."
+                        )
+                    db.execute(
+                        """
+                        INSERT INTO stock_reservations (user_id, product_id, quantity, session_token, expires_at, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(user_id, product_id) DO UPDATE SET
+                            quantity = excluded.quantity,
+                            session_token = excluded.session_token,
+                            expires_at = excluded.expires_at
+                        """,
+                        (user_id, pid, req_qty, idem_key, expires_iso, now_iso),
+                    )
+                if cart_pids:
+                    placeholders = ",".join("?" for _ in cart_pids)
+                    db.execute(
+                        f"DELETE FROM stock_reservations WHERE user_id = ? AND product_id NOT IN ({placeholders})",
+                        [user_id] + cart_pids,
+                    )
+                db.execute("COMMIT")
+            except ValueError as res_err:
+                db.execute("ROLLBACK")
+                flash(str(res_err), "warning")
+                return redirect(url_for("cart_view"))
+            except Exception:
+                db.execute("ROLLBACK")
+                raise
+
             upi_uri = (
                 f"upi://pay?pa={quote(upi_id)}&pn={quote(payee_name)}"
-                f"&am={final_total:.2f}&cu=INR&tn={quote('HotWheels Order')}"
+                f"&am={final_total:.2f}&cu=INR&tn={quote('MiniMotors Order')}"
             )
             qr_svg = generate_qr_svg(upi_uri)
             u_prof = db.execute(
@@ -1202,6 +1543,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                 "shipping_name": (u_prof["name"] if u_prof and u_prof["name"] else session.get("user_name", "")),
                 "shipping_phone": (u_prof["phone"] or u_prof["whatsapp"] or "") if u_prof else "",
                 "shipping_address": (u_prof["address"] or "") if u_prof else "",
+                "delivery_method": delivery_method,
             }
             return render_template(
                 "checkout.html",
@@ -1209,6 +1551,8 @@ def create_app(test_config: dict | None = None) -> Flask:
                 subtotal=subtotal,
                 discount_amount=discount_amount,
                 applied_coupon=coupon,
+                delivery_method=delivery_method,
+                delivery_charge=delivery_charge,
                 total=final_total,
                 upi_id=upi_id,
                 payee_name=payee_name,
@@ -1216,6 +1560,8 @@ def create_app(test_config: dict | None = None) -> Flask:
                 qr_svg=qr_svg,
                 idempotency_key=idem_key,
                 form_data=prefill,
+                reservation_expires_epoch=int(expires_dt.timestamp()),
+                held_garage_items=held_garage_items,
             )
 
         submitted_idem = request.form.get("idempotency_key", "").strip()
@@ -1243,6 +1589,22 @@ def create_app(test_config: dict | None = None) -> Flask:
                 idempotent_replay=True,
             )
 
+        # Enforce 5-minute checkout timeout BEFORE purging expired locks so late payments always cancel cleanly
+        now_check = utc_now_iso()
+        expired_lock = db.execute(
+            "SELECT id FROM stock_reservations WHERE user_id = ? AND expires_at <= ? LIMIT 1",
+            (user_id, now_check),
+        ).fetchone()
+        sess_exp = session.get("checkout_expires_at", "")
+        if expired_lock or (sess_exp and sess_exp <= now_check):
+            db.execute("DELETE FROM stock_reservations WHERE user_id = ?", (user_id,))
+            session.pop("checkout_expires_at", None)
+            flash(
+                "Your 5-minute payment timer expired and the transaction was cancelled. No inventory was modified.",
+                "warning",
+            )
+            return redirect(url_for("cart_view"))
+
         items, subtotal, has_stock_issue = build_cart_details(db)
         if not items:
             flash("Your cart is empty.", "warning")
@@ -1250,6 +1612,11 @@ def create_app(test_config: dict | None = None) -> Flask:
         if has_stock_issue:
             flash("Stock changed while checking out. Please adjust your cart.", "warning")
             return redirect(url_for("cart_view"))
+
+        delivery_method = request.form.get("delivery_method", "within_bangalore").strip().lower()
+        if delivery_method not in DELIVERY_OPTIONS:
+            delivery_method = "within_bangalore"
+        delivery_charge = float(DELIVERY_OPTIONS[delivery_method]["charge"])
 
         # Accept either session-applied coupon or inline form coupon_code
         form_coupon = request.form.get("coupon_code", "").strip().upper()
@@ -1265,7 +1632,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                 coupon_row = dict(c_row)
                 discount_amount = _compute_coupon_discount(c_row, subtotal)
                 coupon_err = ""
-        final_total = round(max(0.0, subtotal - discount_amount), 2)
+        final_total = round(max(0.0, subtotal - discount_amount) + delivery_charge, 2)
 
         shipping_name = request.form.get("shipping_name", "").strip()
         shipping_phone = request.form.get("shipping_phone", "").strip()
@@ -1305,8 +1672,23 @@ def create_app(test_config: dict | None = None) -> Flask:
                 flash(err, "danger")
             upi_uri = (
                 f"upi://pay?pa={quote(upi_id)}&pn={quote(payee_name)}"
-                f"&am={final_total:.2f}&cu=INR&tn={quote('HotWheels Order')}"
+                f"&am={final_total:.2f}&cu=INR&tn={quote('MiniMotors Order')}"
             )
+            res_row_err = db.execute(
+                "SELECT expires_at FROM stock_reservations WHERE user_id = ? ORDER BY expires_at ASC LIMIT 1",
+                (user_id,),
+            ).fetchone()
+            if res_row_err:
+                try:
+                    res_exp_epoch = int(
+                        datetime.strptime(res_row_err["expires_at"], "%Y-%m-%d %H:%M:%S UTC")
+                        .replace(tzinfo=timezone.utc)
+                        .timestamp()
+                    )
+                except ValueError:
+                    res_exp_epoch = int((datetime.now(timezone.utc) + timedelta(seconds=RESERVATION_SECONDS)).timestamp())
+            else:
+                res_exp_epoch = int((datetime.now(timezone.utc) + timedelta(seconds=RESERVATION_SECONDS)).timestamp())
             return (
                 render_template(
                     "checkout.html",
@@ -1314,6 +1696,8 @@ def create_app(test_config: dict | None = None) -> Flask:
                     subtotal=subtotal,
                     discount_amount=discount_amount,
                     applied_coupon=coupon_row,
+                    delivery_method=delivery_method,
+                    delivery_charge=delivery_charge,
                     total=final_total,
                     upi_id=upi_id,
                     payee_name=payee_name,
@@ -1321,6 +1705,8 @@ def create_app(test_config: dict | None = None) -> Flask:
                     qr_svg=generate_qr_svg(upi_uri),
                     idempotency_key=submitted_idem,
                     form_data=request.form,
+                    reservation_expires_epoch=res_exp_epoch,
+                    held_garage_items=held_garage_items,
                 ),
                 400,
             )
@@ -1362,12 +1748,32 @@ def create_app(test_config: dict | None = None) -> Flask:
             for entry in items:
                 pid = entry["product"]["id"]
                 req_qty = entry["requested_qty"]
+                res_row = db.execute(
+                    "SELECT * FROM stock_reservations WHERE user_id = ? AND product_id = ?",
+                    (user_id, pid),
+                ).fetchone()
+                if res_row and res_row["expires_at"] <= now:
+                    db.execute("DELETE FROM stock_reservations WHERE user_id = ?", (user_id,))
+                    db.execute("COMMIT")
+                    if saved_receipt_path and os.path.exists(saved_receipt_path):
+                        os.remove(saved_receipt_path)
+                    flash(
+                        "Your 5-minute payment timer expired and the transaction was cancelled. No inventory was modified.",
+                        "warning",
+                    )
+                    return redirect(url_for("cart_view"))
+
                 fresh_prod = db.execute(
                     "SELECT * FROM products WHERE id = ? AND is_active = 1", (pid,)
                 ).fetchone()
-                if not fresh_prod or fresh_prod["quantity"] < req_qty:
+                avail_now = (
+                    available_stock_for_user(db, pid, fresh_prod["quantity"], user_id)
+                    if fresh_prod
+                    else 0
+                )
+                if not fresh_prod or avail_now < req_qty:
                     raise ValueError(
-                        f"Insufficient stock for {entry['product']['car_name']}. Please update your cart."
+                        f"Insufficient stock or active reservation for {entry['product']['car_name']}. Please update your cart."
                     )
                 rem_limit = remaining_customer_limit(db, fresh_prod, user_id)
                 if rem_limit is not None and req_qty > rem_limit:
@@ -1445,17 +1851,21 @@ def create_app(test_config: dict | None = None) -> Flask:
                 applied_code = c_locked["code"]
                 applied_discount = _compute_coupon_discount(c_locked, computed_subtotal)
 
-            computed_total = round(max(0.0, computed_subtotal - applied_discount), 2)
+            computed_total = round(max(0.0, computed_subtotal - applied_discount) + delivery_charge, 2)
             order_type = "mixed" if (has_prebook and has_standard) else ("prebook" if has_prebook else "standard")
+            combo_items = [] if delivery_method == "hold_in_garage" else get_user_held_garage_items(db, user_id)
+            combined_with_garage = 1 if combo_items else 0
+
             order_cur = db.execute(
                 """
                 INSERT INTO orders (
                     order_code, user_id, idempotency_key, order_type,
                     subtotal_amount, discount_amount, coupon_code, total_amount,
+                    delivery_method, delivery_charge, combined_with_garage,
                     shipping_name, shipping_phone, shipping_address,
                     upi_id_used, transaction_ref, payment_app, payment_notes,
                     receipt_filename, status, courier_name, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending Verification', 'Delhivery app', ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending Verification', 'Delhivery app', ?)
                 """,
                 (
                     order_code,
@@ -1466,6 +1876,9 @@ def create_app(test_config: dict | None = None) -> Flask:
                     applied_discount,
                     applied_code,
                     computed_total,
+                    delivery_method,
+                    delivery_charge,
+                    combined_with_garage,
                     shipping_name,
                     shipping_phone,
                     shipping_address,
@@ -1479,7 +1892,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             )
             order_id = order_cur.lastrowid
             for vi in verified_items:
-                db.execute(
+                oi_cur = db.execute(
                     """
                     INSERT INTO order_items (
                         order_id, product_id, car_name, category, condition,
@@ -1507,6 +1920,36 @@ def create_app(test_config: dict | None = None) -> Flask:
                         vi["balance_due"],
                     ),
                 )
+                if delivery_method == "hold_in_garage":
+                    db.execute(
+                        """
+                        INSERT INTO garage_bag_items (
+                            user_id, order_id, order_item_id, product_id, car_name, quantity, status, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, 'Held', ?)
+                        """,
+                        (user_id, order_id, oi_cur.lastrowid, vi["product_id"], vi["car_name"], vi["quantity"], now),
+                    )
+
+            if combo_items:
+                combo_ids = [g["id"] for g in combo_items]
+                placeholders = ",".join("?" for _ in combo_ids)
+                db.execute(
+                    f"UPDATE garage_bag_items SET status = 'Dispatch Requested', dispatch_order_id = ? WHERE id IN ({placeholders})",
+                    [order_id] + combo_ids,
+                )
+
+            # Release 5-min exclusive lock after converting reservation into confirmed order
+            db.execute("DELETE FROM stock_reservations WHERE user_id = ?", (user_id,))
+            # Save shipping details onto profile if not yet stored
+            db.execute(
+                """
+                UPDATE users
+                SET phone = CASE WHEN phone = '' THEN ? ELSE phone END,
+                    address = CASE WHEN address = '' THEN ? ELSE address END
+                WHERE id = ?
+                """,
+                (shipping_phone, shipping_address, user_id),
+            )
             db.execute("COMMIT")
         except ValueError as stock_err:
             db.execute("ROLLBACK")
@@ -1534,10 +1977,12 @@ def create_app(test_config: dict | None = None) -> Flask:
             items=created_items,
             buyer=buyer_row,
             receipt_full_path=saved_receipt_path,
+            combo_garage_items=combo_items,
         )
 
         save_cart_dict({})
         session.pop("applied_coupon_code", None)
+        session.pop("checkout_expires_at", None)
         session["checkout_idempotency_key"] = str(uuid.uuid4())
         flash(
             "Payment details & screenshot submitted! Admin has been notified and will email your confirmation.",
@@ -1565,7 +2010,8 @@ def create_app(test_config: dict | None = None) -> Flask:
         items = [dict(r) for r in rows]
         o["line_items"] = items
 
-        advance_paid = round(float(o["total_amount"]), 2)
+        d_charge = round(float(o.get("delivery_charge") or 0.0), 2)
+        advance_paid = round(max(0.0, float(o["total_amount"]) - d_charge), 2)
         full_total = round(
             sum(float(i["full_line_total"] or i["line_total"]) for i in items), 2
         )
@@ -1594,6 +2040,23 @@ def create_app(test_config: dict | None = None) -> Flask:
         o["balance_remaining"] = balance_remaining
         o["balance_payment_requested"] = balance_requested
         o["total_paid_so_far"] = round(advance_paid + balance_paid, 2)
+        o["grand_paid_so_far"] = round(float(o["total_amount"]) + balance_paid, 2)
+        d_method = o.get("delivery_method") or "within_bangalore"
+        o["delivery_label"] = DELIVERY_OPTIONS.get(d_method, {}).get("label", d_method)
+        o["delivery_charge"] = d_charge
+        o["combo_garage_items"] = [
+            dict(g)
+            for g in db.execute(
+                """
+                SELECT g.*, orig.order_code AS orig_order_code
+                FROM garage_bag_items g
+                JOIN orders orig ON orig.id = g.order_id
+                WHERE g.dispatch_order_id = ?
+                ORDER BY g.id ASC
+                """,
+                (o["id"],),
+            ).fetchall()
+        ]
         return o
 
     @app.route("/orders")
@@ -1605,7 +2068,21 @@ def create_app(test_config: dict | None = None) -> Flask:
             (session["user_id"],),
         ).fetchall()
         orders = [_enrich_order_for_view(db, row) for row in rows]
-        return render_template("orders.html", orders=orders)
+        held_garage_items = [
+            dict(r)
+            for r in db.execute(
+                """
+                SELECT g.*, o.order_code, o.status AS order_status
+                FROM garage_bag_items g
+                JOIN orders o ON o.id = g.order_id
+                WHERE g.user_id = ? AND g.status IN ('Held', 'Dispatch Requested')
+                      AND o.status NOT IN ('Rejected', 'Cancelled')
+                ORDER BY g.id ASC
+                """,
+                (session["user_id"],),
+            ).fetchall()
+        ]
+        return render_template("orders.html", orders=orders, held_garage_items=held_garage_items)
 
     @app.route("/orders/<order_code>")
     @buyer_required
@@ -1867,8 +2344,16 @@ def create_app(test_config: dict | None = None) -> Flask:
         pending_deletions = db.execute(
             "SELECT COUNT(*) AS c FROM users WHERE is_deleted = 0 AND deletion_status = 'Pending'"
         ).fetchone()["c"]
+        garage_bag_count = db.execute(
+            """
+            SELECT COALESCE(SUM(g.quantity), 0) AS c
+            FROM garage_bag_items g
+            JOIN orders o ON o.id = g.order_id
+            WHERE g.status IN ('Held', 'Dispatch Requested') AND o.status NOT IN ('Rejected', 'Cancelled')
+            """
+        ).fetchone()["c"]
         orders = db.execute(
-            "SELECT id, status, discount_amount, total_amount, balance_paid, balance_status FROM orders"
+            "SELECT id, status, discount_amount, total_amount, delivery_charge, balance_paid, balance_status FROM orders"
         ).fetchall()
         pending_orders = sum(1 for o in orders if o["status"] == "Pending Verification")
         active_coupons = db.execute(
@@ -1880,7 +2365,8 @@ def create_app(test_config: dict | None = None) -> Flask:
         for o in orders:
             if o["status"] in ("Cancelled", "Rejected"):
                 continue
-            collected = float(o["total_amount"]) + (
+            product_init = max(0.0, float(o["total_amount"]) - float(o["delivery_charge"] or 0.0))
+            collected = product_init + (
                 float(o["balance_paid"] or 0) if o["balance_status"] != "Rejected" else 0.0
             )
             total_revenue += collected
@@ -1911,6 +2397,7 @@ def create_app(test_config: dict | None = None) -> Flask:
             "prebook_count": prebook_cnt,
             "total_users": total_users,
             "pending_deletions": pending_deletions,
+            "garage_bag_count": int(garage_bag_count or 0),
             "total_orders": len(orders),
             "pending_orders": pending_orders,
             "active_coupons": active_coupons,
@@ -2302,7 +2789,7 @@ def create_app(test_config: dict | None = None) -> Flask:
                 return round(order_cost, 2)
 
             init_month = (row["created_at"] or "")[:7] or "Unknown"
-            init_amt = round(float(row["total_amount"]), 2)
+            init_amt = round(max(0.0, float(row["total_amount"]) - float(row["delivery_charge"] or 0.0)), 2)
             init_cost = _calc_cost_share(init_amt)
             init_profit = round(init_amt - init_cost, 2)
             is_pb = row["order_type"] in ("prebook", "mixed")
@@ -2461,6 +2948,132 @@ def create_app(test_config: dict | None = None) -> Flask:
             pending_deletions=pending_deletions,
         )
 
+    @app.route("/admin/garage-bag")
+    @admin_required
+    def admin_garage_bag():
+        db = get_db()
+        rows = db.execute(
+            """
+            SELECT g.*, o.order_code, o.status AS order_status, o.created_at AS order_created_at,
+                   d.order_code AS dispatch_order_code, d.delivery_method AS dispatch_delivery_method,
+                   u.name AS buyer_name, u.email AS buyer_email, u.phone AS buyer_phone,
+                   u.whatsapp AS buyer_whatsapp, u.address AS buyer_address
+            FROM garage_bag_items g
+            JOIN orders o ON o.id = g.order_id
+            JOIN users u ON u.id = g.user_id
+            LEFT JOIN orders d ON d.id = g.dispatch_order_id
+            WHERE g.status IN ('Held', 'Dispatch Requested')
+                  AND o.status NOT IN ('Rejected', 'Cancelled')
+            ORDER BY CASE WHEN g.status = 'Dispatch Requested' THEN 0 ELSE 1 END, u.id DESC, g.id ASC
+            """
+        ).fetchall()
+        grouped: dict[int, dict] = {}
+        for r in rows:
+            uid = r["user_id"]
+            if uid not in grouped:
+                grouped[uid] = {
+                    "user_id": uid,
+                    "buyer_name": r["buyer_name"],
+                    "buyer_email": r["buyer_email"],
+                    "buyer_phone": r["buyer_phone"] or r["buyer_whatsapp"] or "",
+                    "buyer_address": r["buyer_address"] or "",
+                    "has_dispatch_request": False,
+                    "total_qty": 0,
+                    "items": [],
+                }
+            item = dict(r)
+            if item["status"] == "Dispatch Requested":
+                grouped[uid]["has_dispatch_request"] = True
+            grouped[uid]["total_qty"] += int(item["quantity"] or 0)
+            grouped[uid]["items"].append(item)
+
+        return render_template(
+            "admin/garage_bag.html",
+            stats=_admin_stats(db),
+            user_bags=list(grouped.values()),
+        )
+
+    @app.route("/admin/garage-bag/<int:user_id>/dispatch", methods=["POST"])
+    @admin_required
+    def admin_dispatch_garage_bag(user_id: int):
+        db = get_db()
+        now = utc_now_iso()
+        tracking_number = request.form.get("tracking_number", "").strip()
+        courier_name = request.form.get("courier_name", "Delhivery app").strip() or "Delhivery app"
+
+        items_to_dispatch = [
+            dict(r)
+            for r in db.execute(
+                """
+                SELECT g.*, o.order_code, d.order_code AS dispatch_order_code
+                FROM garage_bag_items g
+                JOIN orders o ON o.id = g.order_id
+                LEFT JOIN orders d ON d.id = g.dispatch_order_id
+                WHERE g.user_id = ? AND g.status IN ('Held', 'Dispatch Requested')
+                      AND o.status NOT IN ('Rejected', 'Cancelled')
+                ORDER BY g.id ASC
+                """,
+                (user_id,),
+            ).fetchall()
+        ]
+        if not items_to_dispatch:
+            flash("No active Garage Bag items found for this user.", "info")
+            return redirect(url_for("admin_garage_bag"))
+
+        buyer = db.execute("SELECT name, email FROM users WHERE id = ?", (user_id,)).fetchone()
+        cur = db.execute(
+            """
+            UPDATE garage_bag_items
+            SET status = 'Dispatched', tracking_number = ?, courier_name = ?, dispatched_at = ?
+            WHERE user_id = ? AND status IN ('Held', 'Dispatch Requested')
+            """,
+            (tracking_number, courier_name, now, user_id),
+        )
+        if tracking_number:
+            linked_order_ids = {
+                int(it["dispatch_order_id"]) for it in items_to_dispatch if it.get("dispatch_order_id")
+            }
+            if not linked_order_ids:
+                linked_order_ids = {int(it["order_id"]) for it in items_to_dispatch}
+            for oid in linked_order_ids:
+                db.execute(
+                    """
+                    UPDATE orders
+                    SET tracking_number = ?, courier_name = ?
+                    WHERE id = ? AND tracking_number = ''
+                    """,
+                    (tracking_number, courier_name, oid),
+                )
+
+        if buyer and buyer["email"]:
+            lines = [
+                f"Hi {buyer['name']},",
+                "",
+                "Your Garage Bag drop(s) on Mini Motors Market have been DISPATCHED!",
+                "",
+                "--- Tracking Details ---",
+                f"Courier / App: {courier_name}",
+                f"Tracking Number: {tracking_number or 'Will be updated shortly'}",
+                "",
+                "Dispatched Cars:",
+            ]
+            for it in items_to_dispatch:
+                lines.append(f"- {it['car_name']} x{it['quantity']} (Order {it['order_code']})")
+            lines.extend(["", "Thank you for collecting with Mini Motors Market!"])
+            send_and_log_email(
+                db,
+                recipient=buyer["email"],
+                subject=f"Garage Bag Dispatched | Track on {courier_name}",
+                body="\n".join(lines),
+            )
+
+        track_note = f" Tracking #{tracking_number} ({courier_name}) emailed." if tracking_number else ""
+        flash(
+            f"Dispatched {cur.rowcount} Garage Bag item(s) for {buyer['name'] if buyer else f'user #{user_id}'}.{track_note}",
+            "success",
+        )
+        return redirect(url_for("admin_garage_bag"))
+
     @app.route("/admin/users/<int:user_id>/toggle-vip", methods=["POST"])
     @admin_required
     def admin_toggle_user_vip(user_id: int):
@@ -2597,6 +3210,24 @@ def create_app(test_config: dict | None = None) -> Flask:
         )
         flash("Updated top marquee banner text.", "success")
         return redirect(target_url)
+
+    @app.route("/admin/settings/google", methods=["POST"])
+    @admin_required
+    def admin_update_google_oauth():
+        db = get_db()
+        client_id = request.form.get("google_client_id", "").strip()
+        client_secret = request.form.get("google_client_secret", "").strip()
+        db.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('google_client_id', ?)",
+            (client_id,),
+        )
+        if client_secret:
+            db.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('google_client_secret', ?)",
+                (client_secret,),
+            )
+        flash("Saved Google Sign-In OAuth settings.", "success")
+        return redirect(url_for("admin_settings"))
 
     @app.route("/admin/logs")
     @admin_required
@@ -3283,6 +3914,14 @@ def create_app(test_config: dict | None = None) -> Flask:
                     """,
                     (tracking_number, courier_name, now, order_id),
                 )
+                db.execute(
+                    """
+                    UPDATE garage_bag_items
+                    SET status = 'Dispatched', dispatched_at = ?
+                    WHERE dispatch_order_id = ? AND status = 'Dispatch Requested'
+                    """,
+                    (now, order_id),
+                )
                 db.execute("COMMIT")
                 updated_order = dict(order)
                 updated_order["tracking_number"] = tracking_number
@@ -3309,6 +3948,14 @@ def create_app(test_config: dict | None = None) -> Flask:
                     """,
                     (reason, now, order_id),
                 )
+                db.execute(
+                    """
+                    UPDATE garage_bag_items
+                    SET status = 'Held', dispatch_order_id = NULL
+                    WHERE dispatch_order_id = ? AND status = 'Dispatch Requested'
+                    """,
+                    (order_id,),
+                )
                 db.execute("COMMIT")
                 send_buyer_rejection_email(
                     db,
@@ -3334,6 +3981,14 @@ def create_app(test_config: dict | None = None) -> Flask:
                     WHERE id = ?
                     """,
                     (reason, now, order_id),
+                )
+                db.execute(
+                    """
+                    UPDATE garage_bag_items
+                    SET status = 'Held', dispatch_order_id = NULL
+                    WHERE dispatch_order_id = ? AND status = 'Dispatch Requested'
+                    """,
+                    (order_id,),
                 )
                 db.execute("COMMIT")
                 send_buyer_status_notice_email(

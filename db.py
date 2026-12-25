@@ -61,6 +61,31 @@ ORDER_STATUSES = (
 
 MAX_PRODUCT_IMAGES = 8
 MAX_PRODUCT_VIDEOS = 2
+RESERVATION_SECONDS = 300
+
+DELIVERY_OPTIONS = {
+    "within_bangalore": {
+        "key": "within_bangalore",
+        "label": "Within Bangalore",
+        "subtitle": "SHIPS IN 2-3 DAYS",
+        "charge": 120.0,
+        "badge": "₹120",
+    },
+    "outside_bangalore": {
+        "key": "outside_bangalore",
+        "label": "Outside Bangalore",
+        "subtitle": "STANDARD DELIVERY (2-4 BUSINESS DAYS)",
+        "charge": 150.0,
+        "badge": "₹150",
+    },
+    "hold_in_garage": {
+        "key": "hold_in_garage",
+        "label": "Hold in Garage Bag",
+        "subtitle": "STACK DROPS, COMBINE & SHIP LATER",
+        "charge": 0.0,
+        "badge": "SHIP LATER",
+    },
+}
 
 STORE_THEMES = {
     "red_white": {
@@ -309,8 +334,42 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
                 balance_receipt_filename TEXT NOT NULL DEFAULT '',
                 balance_status TEXT NOT NULL DEFAULT '',
                 balance_paid_at TEXT NOT NULL DEFAULT '',
+                delivery_method TEXT NOT NULL DEFAULT 'within_bangalore',
+                delivery_charge REAL NOT NULL DEFAULT 0,
+                combined_with_garage INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
                 FOREIGN KEY (user_id) REFERENCES users (id)
+            );
+
+            CREATE TABLE IF NOT EXISTS stock_reservations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                product_id INTEGER NOT NULL,
+                quantity INTEGER NOT NULL CHECK (quantity > 0),
+                session_token TEXT NOT NULL DEFAULT '',
+                expires_at TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE(user_id, product_id),
+                FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+                FOREIGN KEY (product_id) REFERENCES products (id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS garage_bag_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                order_id INTEGER NOT NULL,
+                order_item_id INTEGER NOT NULL,
+                product_id INTEGER NOT NULL,
+                car_name TEXT NOT NULL,
+                quantity INTEGER NOT NULL CHECK (quantity > 0),
+                status TEXT NOT NULL DEFAULT 'Held',
+                dispatch_order_id INTEGER DEFAULT NULL,
+                tracking_number TEXT NOT NULL DEFAULT '',
+                courier_name TEXT NOT NULL DEFAULT 'Delhivery app',
+                created_at TEXT NOT NULL,
+                dispatched_at TEXT NOT NULL DEFAULT '',
+                FOREIGN KEY (user_id) REFERENCES users (id),
+                FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE CASCADE
             );
 
             CREATE TABLE IF NOT EXISTS order_items (
@@ -351,6 +410,8 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
             CREATE INDEX IF NOT EXISTS idx_orders_user ON orders(user_id);
             CREATE INDEX IF NOT EXISTS idx_orders_idem ON orders(idempotency_key);
             CREATE INDEX IF NOT EXISTS idx_media_product ON product_media(product_id);
+            CREATE INDEX IF NOT EXISTS idx_res_expires ON stock_reservations(expires_at);
+            CREATE INDEX IF NOT EXISTS idx_garage_user ON garage_bag_items(user_id, status);
             """
         )
 
@@ -393,6 +454,11 @@ def init_db(db_path: str = DEFAULT_DB_PATH) -> None:
         _ensure_column(conn, "orders", "balance_receipt_filename", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "orders", "balance_status", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "orders", "balance_paid_at", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "orders", "delivery_method", "TEXT NOT NULL DEFAULT 'within_bangalore'")
+        _ensure_column(conn, "orders", "delivery_charge", "REAL NOT NULL DEFAULT 0")
+        _ensure_column(conn, "orders", "combined_with_garage", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "garage_bag_items", "tracking_number", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "garage_bag_items", "courier_name", "TEXT NOT NULL DEFAULT 'Delhivery app'")
         _ensure_column(conn, "order_items", "packaging_format", "TEXT NOT NULL DEFAULT 'Standard'")
         _ensure_column(conn, "order_items", "scale", "TEXT NOT NULL DEFAULT '1:64'")
         _ensure_column(conn, "order_items", "cost_unit_price", "REAL NOT NULL DEFAULT 0")

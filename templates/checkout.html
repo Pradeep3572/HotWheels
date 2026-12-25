@@ -10,6 +10,22 @@
   <a href="{{ url_for('cart_view') }}" class="btn btn-outline">Back to Cart</a>
 </div>
 
+<div class="checkout-alerts">
+  <!-- 5-Minute Checkout Countdown -->
+  <div class="flash flash-warning checkout-timer-bar" id="checkout-timer-banner" data-expires-epoch="{{ reservation_expires_epoch or 0 }}">
+    <div>
+      &#9201; Transaction must be completed within <strong id="checkout-timer-remaining">05:00</strong>.
+    </div>
+  </div>
+
+  {% if held_garage_items %}
+    {% set garage_car_total = held_garage_items | sum(attribute='quantity') %}
+    <div class="flash flash-info">
+      &#128230; <strong>{{ garage_car_total }} car{{ '' if garage_car_total == 1 else 's' }} in Garage Bag</strong>
+    </div>
+  {% endif %}
+</div>
+
 <div class="checkout-layout">
   <form
     method="post"
@@ -67,8 +83,35 @@
       </div>
     </section>
 
+    <section class="checkout-section">
+      <h3>2. Delivery Method</h3>
+      {% set sel_delivery = delivery_method if delivery_method is defined else 'within_bangalore' %}
+      <div class="delivery-options-stack" id="delivery-options-group" data-base-amount="{{ '%.2f'|format([0, subtotal - discount_amount]|max) }}">
+        {% for dkey, dopt in delivery_options.items() %}
+          <label class="delivery-card">
+            <input
+              type="radio"
+              name="delivery_method"
+              value="{{ dkey }}"
+              data-charge="{{ '%.2f'|format(dopt.charge) }}"
+              data-label="{{ dopt.label }}"
+              {% if sel_delivery == dkey %}checked{% endif %}
+            >
+            <span class="delivery-radio-ring" aria-hidden="true"></span>
+            <span class="delivery-card-copy">
+              <strong>{{ dopt.label }}</strong>
+              <small>{{ dopt.subtitle }}</small>
+            </span>
+            <span class="delivery-card-price {% if dopt.charge == 0 %}is-free-later{% endif %}">
+              {{ dopt.badge }}
+            </span>
+          </label>
+        {% endfor %}
+      </div>
+    </section>
+
     <section class="checkout-section upi-box">
-      <h3>2. Pay via Admin UPI ID</h3>
+      <h3>3. Pay via Admin UPI ID</h3>
       <p class="muted small">{{ store_settings.get('store_note', 'Pay exact order total via any UPI app and upload your UTR & payment screenshot below.') }}</p>
 
       <div class="upi-grid">
@@ -90,15 +133,14 @@
           </div>
           <div class="upi-row">
             <span class="muted small">Amount to Pay Now</span>
-            <strong class="price-big">&#8377;{{ "%.2f"|format(total) }}</strong>
+            <strong class="price-big" id="checkout-upi-amount">&#8377;{{ "%.2f"|format(total) }}</strong>
           </div>
-          <a href="{{ upi_uri }}" class="btn btn-outline btn-sm mt-8">Open in UPI App</a>
         </div>
       </div>
     </section>
 
     <section class="checkout-section">
-      <h3>3. Upload Payment Transaction Details</h3>
+      <h3>4. Upload Payment Transaction Details</h3>
       <div class="form-grid">
         <div class="field">
           <label for="transaction_ref">UPI Transaction ID / UTR Number *</label>
@@ -148,10 +190,6 @@
           placeholder="Optional remark or protector sleeve request"
           class="input"
         >
-      </div>
-
-      <div class="idem-note">
-        <span>Idempotency Key: <code>{{ idempotency_key[:18] }}...</code> (Protected against duplicate submissions)</span>
       </div>
 
       <button type="submit" class="btn btn-primary btn-block mt-12" id="submit-order-btn">
@@ -211,9 +249,13 @@
         <strong>&minus;&#8377;{{ "%.2f"|format(discount_amount) }}</strong>
       </div>
     {% endif %}
+    <div class="summary-row">
+      <span id="summary-delivery-label">Delivery ({{ delivery_options[delivery_method].label if delivery_method in delivery_options else 'Standard' }})</span>
+      <span id="summary-delivery-charge">&#8377;{{ "%.2f"|format(delivery_charge or 0) }}</span>
+    </div>
     <div class="summary-row total-row">
       <span>Payable Now</span>
-      <strong>&#8377;{{ "%.2f"|format(total) }}</strong>
+      <strong id="summary-payable-total">&#8377;{{ "%.2f"|format(total) }}</strong>
     </div>
   </aside>
 </div>

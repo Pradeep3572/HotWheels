@@ -137,13 +137,32 @@ a {
   padding: 0 20px;
 }
 
+/* Fixed Top Bar Shell (Marquee + Header Stay Fixed Throughout Website) */
+.top-fixed-shell {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 80;
+  background: var(--bg);
+}
+
 /* Header & Navigation */
 .site-header {
-  position: sticky;
-  top: 0;
+  position: relative;
   z-index: 50;
   background: rgba(5, 5, 5, 0.96);
   border-bottom: 1px solid var(--border);
+}
+
+body {
+  padding-top: 110px;
+}
+
+@media (min-width: 861px) {
+  .mobile-only {
+    display: none !important;
+  }
 }
 
 .nav-wrap {
@@ -4447,7 +4466,401 @@ a {
   gap: 8px;
 }
 
+/* Crisp SVG Colors & Footer One-Next-To-Another Contact Bar */
+.wa-svg {
+  color: #25d366;
+  flex-shrink: 0;
+}
+
+.ig-svg {
+  color: #e879f9;
+  flex-shrink: 0;
+}
+
+.footer-contact-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 6px;
+}
+
+.footer-social-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: #e5e7eb;
+  font-size: 0.84rem;
+  font-weight: 700;
+  transition: border-color 0.2s ease, background 0.2s ease, color 0.2s ease;
+}
+
+.footer-social-link:hover {
+  border-color: var(--accent);
+  color: #ffffff;
+  background: rgba(var(--accent-rgb), 0.14);
+}
+
+/* Image-5 Modern Unified Role-Based Login / Sign-Up */
+.auth-shell-modern {
+  max-width: 440px;
+  margin: 12px auto 32px;
+}
+
+.auth-brand-top {
+  text-align: center;
+  margin-bottom: 18px;
+}
+
+.auth-brand-logo {
+  width: 62px;
+  height: 62px;
+  margin: 0 auto 10px;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid rgba(var(--accent-rgb), 0.45);
+  background: #07070b;
+}
+
+.auth-brand-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.auth-brand-title {
+  margin: 0;
+  font-size: 1.45rem;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.auth-verified-badge {
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+}
+
+.auth-powered-sub {
+  margin: 4px 0 0;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  color: var(--muted);
+}
+
+.auth-card-modern {
+  padding: 22px;
+  border-radius: 20px;
+  background: rgba(12, 12, 16, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.auth-tabs-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: #09090d;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  margin-bottom: 16px;
+}
+
+.auth-google-btn,
+.auth-google-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #12121a;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: #ffffff;
+  text-decoration: none;
+  margin-bottom: 14px;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease, transform 0.15s ease;
+}
+
+.auth-google-btn:hover {
+  border-color: rgba(255, 255, 255, 0.35);
+  background: #1b1b26;
+  transform: translateY(-1px);
+}
+
+.auth-or-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 14px;
+  color: var(--muted-2);
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+}
+
+.auth-or-divider::before,
+.auth-or-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.input-auth {
+  background: #0d0d13;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+
+.pass-wrap {
+  position: relative;
+}
+
+.pass-wrap .input-auth {
+  padding-right: 42px;
+}
+
+.eye-btn {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 1rem;
+  padding: 4px;
+}
+
+.auth-submit-btn {
+  padding: 12px;
+  border-radius: 12px;
+  font-size: 0.96rem;
+  font-weight: 800;
+  margin-top: 4px;
+}
+
+.auth-switch-copy {
+  text-align: center;
+  font-size: 0.84rem;
+  color: var(--muted);
+  margin: 14px 0 4px;
+}
+
+.auth-switch-link {
+  border: none;
+  background: transparent;
+  color: #ffffff;
+  font-weight: 800;
+  cursor: pointer;
+  padding: 0;
+  text-decoration: underline;
+}
+
+.auth-support-foot {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  text-align: center;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+/* Image-6 Checkout Delivery Method Radio Cards */
+.delivery-options-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.delivery-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #0b0b0f;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+}
+
+.delivery-card input[type="radio"] {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.delivery-radio-ring {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.delivery-radio-ring::after {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--accent);
+  transform: scale(0);
+  transition: transform 0.15s ease;
+}
+
+.delivery-card:has(input:checked) {
+  border-color: var(--accent);
+  background: rgba(var(--accent-rgb), 0.1);
+  box-shadow: 0 0 0 1px rgba(var(--accent-rgb), 0.3);
+}
+
+.delivery-card:has(input:checked) .delivery-radio-ring {
+  border-color: var(--accent);
+}
+
+.delivery-card:has(input:checked) .delivery-radio-ring::after {
+  transform: scale(1);
+}
+
+.delivery-card-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.delivery-card-copy strong {
+  font-size: 0.96rem;
+  color: #ffffff;
+}
+
+.delivery-card-copy small {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.delivery-card-price {
+  font-weight: 800;
+  font-size: 0.95rem;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.delivery-card-price.is-free-later {
+  color: #22c55e;
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+}
+
+/* Added to Cart Button State & Live Toast */
+.mb-16 {
+  margin-bottom: 16px;
+}
+
+.checkout-alerts {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.paid-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 150px;
+}
+
+.paid-breakdown-total {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.16);
+}
+
+.garage-dispatch-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.mm-cta-btn.is-added {
+  background: linear-gradient(135deg, #16a34a, #15803d);
+  color: #ffffff;
+  border-color: rgba(134, 239, 172, 0.55);
+}
+
+.mm-live-toast {
+  position: fixed;
+  bottom: 78px;
+  left: 50%;
+  transform: translateX(-50%) translateY(16px);
+  z-index: 120;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: rgba(12, 16, 14, 0.96);
+  border: 1px solid rgba(34, 197, 94, 0.55);
+  color: #ffffff;
+  font-size: 0.84rem;
+  font-weight: 700;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.65);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  max-width: 92vw;
+  text-align: center;
+}
+
+.mm-live-toast.is-error {
+  border-color: rgba(239, 68, 68, 0.65);
+  background: rgba(22, 10, 12, 0.96);
+}
+
+.mm-live-toast.is-visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
 @media (max-width: 860px) {
+  body {
+    padding-top: 96px;
+  }
+
+  .mm-identity-row .connect-links-row {
+    justify-content: center;
+  }
+
+  .footer-connect-col {
+    text-align: center;
+  }
+
+  .footer-contact-row {
+    justify-content: center;
+  }
+
   .user-avatar-btn {
     padding: 3px;
   }

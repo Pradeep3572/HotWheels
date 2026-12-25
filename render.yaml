@@ -20,3 +20,7 @@ services:
         value: onboarding@resend.dev
       - key: ADMIN_NOTIFY_EMAIL
         value: pradeeprdhoni@gmail.com
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false

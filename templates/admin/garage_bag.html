@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Hold in Garage Bag — Mini Motors Market Admin{% endblock %}
+
+{% block content %}
+{% include "admin/_admin_nav.html" %}
+
+<section class="card">
+  <div class="section-head">
+    <h2>&#128230; Hold in Garage Bag (By Customer)</h2>
+    <p class="muted small">
+      Buyers who paid using <strong>Hold in Garage Bag</strong> have their cars stored here until they place a delivery order (Within/Outside Bangalore) to combine &amp; ship everything together.
+    </p>
+  </div>
+
+  {% if user_bags %}
+    <div class="stack-form mt-12">
+      {% for bag in user_bags %}
+        <article class="inv-card">
+          <div class="inv-card-meta" style="border-top:none; padding-top:0;">
+            <div>
+              <strong>{{ bag.buyer_name }}</strong> (<code>{{ bag.buyer_email }}</code>)
+              {% if bag.buyer_phone %}
+                <div class="muted small">Phone: {{ bag.buyer_phone }}</div>
+              {% endif %}
+              {% if bag.buyer_address %}
+                <div class="muted small">Address: {{ bag.buyer_address }}</div>
+              {% endif %}
+            </div>
+            <div class="car-card-actions">
+              {% if bag.has_dispatch_request %}
+                <span class="avail-badge avail-low">DISPATCH REQUESTED (Pack With New Order!)</span>
+              {% else %}
+                <span class="avail-badge avail-high">{{ bag.total_qty }} Car(s) Held</span>
+              {% endif %}
+              <form method="post" action="{{ url_for('admin_dispatch_garage_bag', user_id=bag.user_id) }}" class="garage-dispatch-form">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="courier_name" value="Delhivery app">
+                <input type="text" name="tracking_number" placeholder="Delhivery Tracking #" class="input input-xs-wide" aria-label="Tracking Number">
+                <button type="submit" class="btn btn-primary btn-xs">Dispatch &amp; Send Tracking</button>
+              </form>
+            </div>
+          </div>
+
+          <ul class="order-item-pills mt-8">
+            {% for item in bag['items'] %}
+              <li>
+                <strong>{{ item.car_name }}</strong> &times; {{ item.quantity }}
+                &middot; Order <code>{{ item.order_code }}</code> ({{ item.order_status }})
+                &middot; Held on {{ item.created_at }}
+                {% if item.dispatch_order_code %}
+                  &middot; <span class="text-warn">Ship with <strong>{{ item.dispatch_order_code }}</strong></span>
+                {% endif %}
+              </li>
+            {% endfor %}
+          </ul>
+        </article>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="empty-state mt-12">
+      <h3>No cars currently in Hold in Garage Bag</h3>
+      <p class="muted small">Paid drops held for combined future shipping will appear grouped by buyer here.</p>
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

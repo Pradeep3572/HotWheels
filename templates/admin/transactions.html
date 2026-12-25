@@ -9,7 +9,7 @@
   {% set cur_days = filters.days if filters is defined else 'all' %}
   <div class="section-head-row">
     <div>
-      <h2>Buyer Transactions &amp; Orders ({{ orders|length }})</h2>
+      <h2>Buyer Transactions &amp; Orders</h2>
       <p class="muted small">
         Search by buyer name, email, order ID, or product ID, filter by days, and update order status (<strong>Approved</strong> = auto-shipped via <strong>Delhivery app</strong>).
       </p>
@@ -102,11 +102,16 @@
             <tr>
               <td>
                 <strong>{{ order.order_code }}</strong>
-                <div class="muted small">{{ order.order_type|upper }}</div>
+                <div class="muted small">{{ order.order_type|upper }} &middot; {{ order.delivery_label }} (&#8377;{{ "%.0f"|format(order.delivery_charge or 0) }})</div>
                 <div class="muted small">{{ order.created_at }}</div>
                 <span class="status-badge status-{{ order.status|lower|replace(' ', '-') }}">
                   {{ 'Approved & Shipped' if order.status == 'Approved' else order.status }}
                 </span>
+                {% if order.combo_garage_items %}
+                  <div class="avail-badge avail-high mt-4">
+                    COMBO GARAGE: Pack {{ order.combo_garage_items|length }} Held Car(s)
+                  </div>
+                {% endif %}
               </td>
               <td>
                 <strong>{{ order.buyer_name }}</strong>
@@ -127,11 +132,29 @@
                 </ul>
               </td>
               <td>
-                <strong>&#8377;{{ "%.2f"|format(order.total_paid_so_far) }}</strong>
-                {% if order.total_balance_due > 0 %}
-                  <div class="muted small">Adv: &#8377;{{ "%.2f"|format(order.advance_paid) }} / Total: &#8377;{{ "%.2f"|format(order.full_order_total) }}</div>
-                  <div class="text-warn small">Bal Due: &#8377;{{ "%.2f"|format(order.balance_remaining) }}</div>
-                {% endif %}
+                <div class="paid-breakdown">
+                  {% for item in order.line_items %}
+                    <div class="muted small">
+                      &#8377;{{ "%.2f"|format(item.unit_price) }} &times; {{ item.quantity }} = &#8377;{{ "%.2f"|format(item.line_total) }}
+                    </div>
+                  {% endfor %}
+                  {% if (order.discount_amount or 0) > 0 %}
+                    <div class="profit-val small">&minus; &#8377;{{ "%.2f"|format(order.discount_amount) }} ({{ order.coupon_code or 'Coupon' }})</div>
+                  {% endif %}
+                  <div class="muted small">
+                    + &#8377;{{ "%.2f"|format(order.delivery_charge or 0) }} ({{ order.delivery_label }})
+                  </div>
+                  {% if (order.balance_paid_amount or 0) > 0 %}
+                    <div class="muted small">+ &#8377;{{ "%.2f"|format(order.balance_paid_amount) }} (Balance)</div>
+                  {% endif %}
+                  <div class="paid-breakdown-total">
+                    <strong>Total: &#8377;{{ "%.2f"|format(order.grand_paid_so_far) }}</strong>
+                  </div>
+                  {% if order.total_balance_due > 0 %}
+                    <div class="muted small">Adv: &#8377;{{ "%.2f"|format(order.advance_paid) }} / Full: &#8377;{{ "%.2f"|format(order.full_order_total) }}</div>
+                    <div class="text-warn small">Bal Due: &#8377;{{ "%.2f"|format(order.balance_remaining) }}</div>
+                  {% endif %}
+                </div>
               </td>
               <td>
                 <div>UTR: <code>{{ order.transaction_ref }}</code></div>

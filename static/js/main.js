@@ -585,4 +585,167 @@ document.addEventListener("DOMContentLoaded", () => {
       submitBtn.textContent = "Submitting Order...";
     });
   }
+
+  // Login page switch-tab footer links & password show/hide toggle
+  document.querySelectorAll("[data-switch-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.getAttribute("data-switch-tab");
+      const targetTab = document.querySelector(`.tab-btn[data-tab="${target}"]`);
+      if (targetTab) targetTab.click();
+    });
+  });
+
+  document.querySelectorAll("[data-toggle-pass]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.getAttribute("data-toggle-pass");
+      const inp = document.getElementById(id);
+      if (!inp) return;
+      inp.type = inp.type === "password" ? "text" : "password";
+    });
+  });
+
+  // Live toast feedback helper for AJAX cart additions
+  const showToast = (msg, isError = false) => {
+    let toast = document.getElementById("mm-live-toast");
+    if (!toast) {
+      toast = document.createElement("div");
+      toast.id = "mm-live-toast";
+      toast.className = "mm-live-toast";
+      document.body.appendChild(toast);
+    }
+    toast.textContent = msg;
+    toast.classList.toggle("is-error", isError);
+    toast.classList.add("is-visible");
+    clearTimeout(toast._timer);
+    toast._timer = setTimeout(() => toast.classList.remove("is-visible"), 1500);
+  };
+
+  const syncCartBadges = (count) => {
+    const cartPill = document.querySelector(".cart-pill");
+    let topBadge = document.getElementById("nav-cart-count");
+    if (count > 0) {
+      if (!topBadge && cartPill) {
+        topBadge = document.createElement("span");
+        topBadge.className = "badge-count";
+        topBadge.id = "nav-cart-count";
+        cartPill.appendChild(topBadge);
+      }
+      if (topBadge) topBadge.textContent = String(count);
+    } else if (topBadge) {
+      topBadge.remove();
+    }
+
+    const mobCartLink = document.querySelector('.mobile-bottom-nav a[href$="/cart"] .bnav-icon');
+    if (mobCartLink) {
+      let mobBadge = mobCartLink.querySelector(".bnav-badge");
+      if (count > 0) {
+        if (!mobBadge) {
+          mobBadge = document.createElement("i");
+          mobBadge.className = "bnav-badge";
+          mobCartLink.appendChild(mobBadge);
+        }
+        mobBadge.textContent = String(count);
+      } else if (mobBadge) {
+        mobBadge.remove();
+      }
+    }
+  };
+
+  // AJAX + Add to Garage without page reload (all stock/limit/CSRF checks stay server-side)
+  document.querySelectorAll(".add-cart-form").forEach((form) => {
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = form.querySelector("button[type='submit']");
+      if (!btn || btn.disabled) return;
+      const oldText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Adding...";
+      try {
+        const res = await fetch(form.action, {
+          method: "POST",
+          body: new FormData(form),
+          headers: { "X-Requested-With": "XMLHttpRequest" },
+          credentials: "same-origin",
+        });
+        const data = await res.json();
+        if (res.ok && data.ok) {
+          btn.classList.add("is-added");
+          btn.textContent = "✓ Added to Cart";
+          syncCartBadges(data.cart_count || 0);
+          showToast(data.message || "Added to cart");
+        } else {
+          btn.textContent = oldText;
+          showToast((data && data.message) || "Could not add to cart", true);
+        }
+      } catch {
+        form.submit();
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+
+  // Live Delivery Method calculation on checkout
+  const deliveryGroup = document.getElementById("delivery-options-group");
+  if (deliveryGroup) {
+    const baseAmt = parseFloat(deliveryGroup.getAttribute("data-base-amount") || "0") || 0;
+    const lblEl = document.getElementById("summary-delivery-label");
+    const chgEl = document.getElementById("summary-delivery-charge");
+    const totEl = document.getElementById("summary-payable-total");
+    const upiAmtEl = document.getElementById("checkout-upi-amount");
+    const syncDelivery = () => {
+      const checked = deliveryGroup.querySelector('input[name="delivery_method"]:checked');
+      if (!checked) return;
+      const charge = parseFloat(checked.getAttribute("data-charge") || "0") || 0;
+      const label = checked.getAttribute("data-label") || "Delivery";
+      const total = Math.max(0, baseAmt + charge);
+      if (lblEl) lblEl.textContent = `Delivery (${label})`;
+      if (chgEl) chgEl.textContent = charge > 0 ? `₹${charge.toFixed(2)}` : "₹0.00 (Ship Later)";
+      if (totEl) totEl.textContent = `₹${total.toFixed(2)}`;
+      if (upiAmtEl) upiAmtEl.textContent = `₹${total.toFixed(2)}`;
+    };
+    deliveryGroup.addEventListener("change", syncDelivery);
+    syncDelivery();
+  }
+
+  // 5-Minute Checkout Exclusive Stock Lock Countdown
+  const timerBanner = document.getElementById("checkout-timer-banner");
+  const timerRemain = document.getElementById("checkout-timer-remaining");
+  if (timerBanner && timerRemain) {
+    const expEpoch = parseInt(timerBanner.getAttribute("data-expires-epoch") || "0", 10);
+    if (expEpoch > 0) {
+      let released = false;
+      const tick = () => {
+        const left = expEpoch - Math.floor(Date.now() / 1000);
+        if (left <= 0) {
+          timerRemain.textContent = "00:00 (Expired)";
+          timerBanner.classList.remove("flash-warning");
+          timerBanner.classList.add("flash-danger");
+          if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.textContent = "5-Min Reservation Expired";
+          }
+          if (!released) {
+            released = true;
+            const csrfInp = checkoutForm ? checkoutForm.querySelector('input[name="_csrf_token"]') : null;
+            if (csrfInp) {
+              const fd = new FormData();
+              fd.append("_csrf_token", csrfInp.value);
+              fetch("/checkout/release-expired", {
+                method: "POST",
+                body: fd,
+                credentials: "same-origin",
+              }).catch(() => {});
+            }
+          }
+          return;
+        }
+        const mins = String(Math.floor(left / 60)).padStart(2, "0");
+        const secs = String(left % 60).padStart(2, "0");
+        timerRemain.textContent = `${mins}:${secs}`;
+        setTimeout(tick, 1000);
+      };
+      tick();
+    }
+  }
 });
